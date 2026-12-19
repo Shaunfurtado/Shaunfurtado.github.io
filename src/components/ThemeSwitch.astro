@@ -1,54 +1,28 @@
-<button id="theme-toggle" class="phase-toggle" type="button" aria-label="Switch appearance">
-  <span class="phase-aperture" aria-hidden="true"><span></span></span>
+---
+import Icon from './Icon.astro';
+---
+<button id="theme" class="icon-button" aria-label="Dark mode" type="button">
+  <span class="day"><Icon name="moon" size={29}/></span>
+  <span class="night"><Icon name="sun" size={30}/></span>
 </button>
-<div id="phase-transition" class="phase-transition" aria-hidden="true"></div>
-
 <script>
+  const toggle = document.querySelector<HTMLButtonElement>('#theme')!;
+  const system = matchMedia('(prefers-color-scheme: dark)');
   const root = document.documentElement;
-  const themeToggle = document.getElementById('theme-toggle');
-  const mediaQuery = window.matchMedia('(prefers-color-scheme: light)');
-  let phaseChanging = false;
-
-  function systemTheme() {
-    return mediaQuery.matches ? 'light' : 'dark';
+  function syncTheme() {
+    const dark = root.dataset.theme === 'dark';
+    toggle.setAttribute('aria-pressed', String(dark));
+    toggle.title = dark ? 'Switch to light mode' : 'Switch to dark mode';
   }
-
-  function storedTheme() {
-    try {
-      return localStorage.getItem('theme');
-    } catch {
-      return null;
-    }
-  }
-
-  function setTheme(theme: string, persist = true) {
-    root.dataset.theme = theme;
-    if (persist) {
-      try {
-        localStorage.setItem('theme', theme);
-      } catch {}
-    }
-    themeToggle?.setAttribute('aria-label', `Switch to ${theme === 'light' ? 'dark' : 'light'} appearance`);
-  }
-
-  themeToggle?.addEventListener('click', () => {
-    if (phaseChanging) return;
-    const next = (root.dataset.theme || systemTheme()) === 'light' ? 'dark' : 'light';
-    phaseChanging = true;
-    root.dataset.nextTheme = next;
-    root.classList.add('phase-shifting');
-    window.setTimeout(() => setTheme(next), 260);
-    window.setTimeout(() => {
-      root.classList.remove('phase-shifting');
-      delete root.dataset.nextTheme;
-      phaseChanging = false;
-    }, 720);
-  });
-
-  mediaQuery.addEventListener('change', () => {
-    if (!storedTheme()) setTheme(systemTheme(), false);
-  });
-
-  requestAnimationFrame(() => root.classList.add('theme-ready'));
-  setTheme(root.dataset.theme || systemTheme(), false);
+  toggle.onclick = () => {
+    root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    try { localStorage.setItem('theme', root.dataset.theme); } catch {}
+    syncTheme();
+  };
+  system.onchange = () => {
+    try { if (localStorage.getItem('theme')) return; } catch {}
+    root.dataset.theme = system.matches ? 'dark' : 'light';
+    syncTheme();
+  };
+  syncTheme();
 </script>

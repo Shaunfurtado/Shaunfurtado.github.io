@@ -1,0 +1,20 @@
+---
+import Icon from './Icon.astro';
+import {work} from '../work';
+interface Props { featured?: boolean }
+const {featured} = Astro.props;
+---
+<ul class="work-list">
+  {work.slice(0, featured ? 2 : work.length).map(item => (
+    <li>
+      <a class="row" href={`/work/${item.slug}/`}>
+        <img src={`/art/stamp-${item.stamp}.webp`} alt="" width="390" height="192" />
+        <div>
+          <h3>{item.title}</h3>
+          <p>{featured ? item.summary : item.description}</p>
+        </div>
+        <Icon name="arrow-up-right" size={25}/>
+      </a>
+    </li>
+  ))}
+</ul>

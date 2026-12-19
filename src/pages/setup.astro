@@ -1,0 +1,23 @@
+---
+import Layout from '../components/Layout.astro';
+import Scene from '../components/Scene.astro';
+import Icon from '../components/Icon.astro';
+const groups = {
+  'On my desk': [['device-laptop','ASUS Vivobook Pro 14 OLED'],['keyboard','EvoFox Fireblade'],['mouse','Logitech mouse'],['headphones','KZ ZSN Pro X']],
+  'Software': [['brand-vscode','VS Code'],['moon','Tokyo Night'],['brand-windows','Windows 11'],['manjaro','Manjaro']],
+};
+---
+<Layout title="My setup" description="The equipment and software I use for programming and writing.">
+  <section class="setup">
+    <h1 class="marked">My setup</h1>
+    <p>A few of the things I use to write code and take notes.</p>
+    <Scene name="setup"/>
+    <div class="gear">
+      {Object.entries(groups).map(([heading, items])=>(
+        <section><h2>{heading}</h2>
+          <ul>{items.map(([icon,label])=><li><Icon name={icon} size={30}/>{label}</li>)}</ul>
+        </section>
+      ))}
+    </div>
+  </section>
+</Layout>

@@ -1,0 +1,64 @@
+---
+import Layout from '../components/Layout.astro';
+import Scene from '../components/Scene.astro';
+import Icon from '../components/Icon.astro';
+const endpoint = import.meta.env.PUBLIC_CONTACT_ENDPOINT || 'https://shaun-portfolio-contact.shaunfurtado49.workers.dev/submit';
+---
+<Layout title="Get in touch" description="Contact Shaun Furtado about his engineering work or writing.">
+  <section class="contact">
+    <div>
+      <h1 class="marked">Get in touch</h1>
+      <p>Have a question about my work or something I wrote? Send me a note.</p>
+      <form action={endpoint} method="post">
+          <label>Your name<input name="name" autocomplete="name" required maxlength="100" pattern={'.*\\S.*'}/></label>
+          <label>Your email<input name="email" type="email" autocomplete="email" required maxlength="254"/></label>
+          <label>Message<textarea name="message" rows="5" required maxlength="4000"></textarea></label>
+          <input name="website" autocomplete="off" tabindex="-1" hidden aria-hidden="true"/>
+          <button class="send" type="submit"><Icon name="send" size={24}/><span>Send message</span></button>
+          <p role="alert" hidden></p>
+      </form>
+      <p class="social">Or find me on
+        <a href="https://github.com/Shaunfurtado">GitHub <Icon name="arrow-up-right" size={18}/></a> ·
+        <a href="https://www.linkedin.com/in/shaun-furtado/">LinkedIn <Icon name="arrow-up-right" size={18}/></a>
+      </p>
+    </div>
+    <Scene name="postbox"/>
+  </section>
+</Layout>
+<script>
+  const form = document.querySelector('form');
+  if (form) {
+    const send = form.querySelector('button')!;
+    const label = send.querySelector('span')!;
+    const error = form.querySelector<HTMLElement>('[role=alert]')!;
+    const message = form.querySelector('textarea')!;
+    message.oninput = () => message.setCustomValidity(message.value.trim() ? '' : 'Please write a message.');
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (send.disabled) return;
+      send.disabled = true;
+      label.textContent = 'Sending…';
+      error.hidden = true;
+      try {
+        const data = new URLSearchParams();
+        new FormData(form).forEach((value, key) => data.append(key, String(value)));
+        const response = await fetch(form.action, {
+          method: 'POST', body: data,
+          headers: {Accept:'application/json'}, signal: AbortSignal.timeout(15000)
+        });
+        if (response.ok && (await response.json()).ok === true) {
+          form.reset();
+          location.assign('/thanks/');
+          return;
+        }
+        error.textContent = response.status === 429 ? 'Please wait a minute before trying again.' : 'Couldn’t send your message. Check the details and try again.';
+      } catch {
+        error.textContent = 'Delivery could not be confirmed. Your message is still here. Please try again later.';
+      }
+      error.hidden = false;
+      send.disabled = false;
+      label.textContent = 'Send message';
+    };
+    window.addEventListener('pageshow', () => { send.disabled = false; label.textContent = 'Send message'; });
+  }
+</script>

@@ -10,6 +10,7 @@ import tailwindcss from '@tailwindcss/vite';
 export default defineConfig({
   site: 'https://shaunfurtado.is-a.dev',
   output: 'static',
+  devToolbar: { enabled: false },
   integrations: [sitemap(), mdx()],
 
   vite: {

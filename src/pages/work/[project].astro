@@ -1,0 +1,30 @@
+---
+import Layout from '../../components/Layout.astro';
+import Scene from '../../components/Scene.astro';
+import Icon from '../../components/Icon.astro';
+import {work} from '../../work';
+import {publishedPosts} from '../../posts';
+export function getStaticPaths() {
+  return work.map(project => ({params:{project:project.slug},props:{project}}));
+}
+const {project} = Astro.props;
+const related = (await publishedPosts()).find(p=>p.id === project.related);
+---
+<Layout title={project.title} description={project.intro}>
+  <article class="case">
+    <a class="link back" href="/work/"><Icon name="arrow-left"/>All work</a>
+    <h1 class="marked">{project.title}</h1>
+    <p>{project.intro}</p>
+    {project.url && <a class="link" href={project.url}><Icon name="brand-github-filled"/> View on GitHub <Icon name="arrow-up-right"/></a>}
+    {project.stamp === 'ananta' && (
+      <figure>
+        <Scene name="ananta"/>
+        <figcaption><span>Research workspace</span><span>Unified API</span><span>Broker accounts</span></figcaption>
+      </figure>
+    )}
+    {project.sections.map(([heading, text])=> (
+      <section><h2>{heading}</h2><p>{text}</p></section>
+    ))}
+    {related && <section><h2>Related writing</h2><a class="link" href={`/blog/${related.id}/`}>{related.data.title} <Icon name="arrow-right"/></a></section>}
+  </article>
+</Layout>

@@ -1,0 +1,14 @@
+---
+const proportions = {
+  desk: '916 / 600', street: '980 / 672', journal: '1100 / 630',
+  harbor: '1200 / 530', setup: '1260 / 530', flight: '1200 / 592',
+  postbox: '778 / 915', ananta: '1500 / 345', browser: '1400 / 390'
+};
+interface Props { name: keyof typeof proportions }
+const {name} = Astro.props;
+---
+<div aria-hidden="true" class="scene" style={{
+  'aspect-ratio': proportions[name],
+  '--day-art': `url(/art/${name}-day.webp)`,
+  '--night-art': `url(/art/${name}-night.webp)`
+}}></div>

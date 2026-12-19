@@ -1,0 +1,16 @@
+---
+import Layout from '../components/Layout.astro';
+import Scene from '../components/Scene.astro';
+import Icon from '../components/Icon.astro';
+---
+<Layout title="Thank you" description="Message received." noindex>
+  <div class="thanks">
+    <Scene name="flight"/>
+    <h1 class="marked">Thanks for your message!</h1>
+    <p>I’ll reply to the email address you provided.</p>
+    <div class="actions">
+      <a class="link" href="/"><Icon name="arrow-left"/>Back home</a>
+      <a class="link" href="/blog/">Read my writing <Icon name="arrow-right"/></a>
+    </div>
+  </div>
+</Layout>

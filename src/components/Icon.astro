@@ -1,0 +1,12 @@
+---
+import { icons as tabler } from '@iconify-json/tabler';
+import { icons as brands } from '@iconify-json/simple-icons';
+import { getIconData, iconToSVG, iconToHTML } from '@iconify/utils';
+
+interface Props { name: string; size?: number }
+const { name, size = 22 } = Astro.props;
+const icon = getIconData(tabler, name) ?? getIconData(brands, name);
+if (!icon) throw new Error('Unknown icon: ' + name);
+const { body, attributes } = iconToSVG(icon, { width: size, height: size });
+---
+<Fragment set:html={iconToHTML(body, { ...attributes, 'aria-hidden': 'true', class: 'icon' })} />

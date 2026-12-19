@@ -1,0 +1,29 @@
+---
+import Layout from '../components/Layout.astro';
+import Scene from '../components/Scene.astro';
+import Icon from '../components/Icon.astro';
+---
+<Layout title="About" description="About Shaun Furtado, a software engineer working on backend systems and applied AI in Mangaluru, India.">
+  <div class="intro about">
+    <div>
+      <h1 class="marked">About me</h1>
+      <p>I’m Shaun Furtado, a software engineer based in Mangaluru, India.</p>
+      <p>I work on real-time data pipelines and AI agents. I’m especially interested in what happens when a connection drops or an agent needs to check its answer.</p>
+    </div>
+    <Scene name="street"/>
+  </div>
+  <section class="history" id="experience">
+    <h2>Experience</h2>
+    <dl>
+      <dt>Jun 2025 – Present</dt><dd><h3>Software Engineer</h3>Manasija Technologies</dd>
+      <dt>Feb – May 2025</dt><dd><h3>AI Intern</h3>Ardelis Technologies</dd>
+    </dl>
+  </section>
+  <section class="history">
+    <h2>Education</h2>
+    <dl>
+      <dt>2021 – 2025</dt><dd><h3>B.E. in Computer Science and Engineering</h3>St. Joseph Engineering College</dd>
+    </dl>
+    <a href="/contact/" class="link">Get in touch <Icon name="arrow-right"/></a>
+  </section>
+</Layout>
