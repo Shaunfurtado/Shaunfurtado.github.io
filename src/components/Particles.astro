@@ -1,0 +1,81 @@
+<canvas id="particles" aria-hidden="true"></canvas>
+<script>
+  const canvas = document.querySelector<HTMLCanvasElement>('#particles')!;
+  const ctx = canvas.getContext('2d');
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const margins = matchMedia('(min-width: 860px)');
+  if (ctx) {
+    const pointer = { x: -500, y: -500 };
+    const points = Array.from({ length: 112 }, (_, i) => ({
+      u: Math.random(),
+      v: Math.random(),
+      side: i % 2,
+      phase: Math.random() * Math.PI * 2,
+      size: 1.4 + Math.random() * 1.65,
+      offsetX: 0,
+      offsetY: 0,
+      color: i % 6 === 0 ? '#eee5ed' : i % 3 === 0 ? '#92838c' : '#fc657d',
+    }));
+    let frame = 0,
+      lastTime = 0,
+      width = 0,
+      height = 0,
+      gutter = 0;
+
+    function draw(time: number) {
+      if (!ctx) return;
+      frame = requestAnimationFrame(draw);
+      if (time - lastTime < 32) return;
+      lastTime = time;
+      ctx.clearRect(0, 0, width, height);
+      const count = Math.min(points.length, Math.round((gutter * height) / 4300));
+      for (let i = 0; i < count; i++) {
+        const p = points[i];
+        // Anchor each point in a margin. Displacement decays when the pointer leaves.
+        const t = time / 1000 + p.phase;
+        const fromEdge = p.u * gutter + 7 * Math.sin(t * 0.38);
+        const x = p.side ? width - fromEdge : fromEdge;
+        const y = p.v * height + 13 * Math.sin(t * 0.48);
+        const dx = pointer.x - x,
+          dy = pointer.y - y;
+        const influence = Math.max(0, 1 - Math.hypot(dx, dy) / 190);
+        p.offsetX += (dx * influence * 0.82 - p.offsetX) * 0.078;
+        p.offsetY += (dy * influence * 0.82 - p.offsetY) * 0.078;
+        ctx.globalAlpha = Math.min(0.95, 0.33 + 0.24 * Math.cos(t * 0.75) + influence * 0.85);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(Math.round(x + p.offsetX), Math.round(y + p.offsetY), p.size, p.size);
+      }
+    }
+    function resize() {
+      if (!ctx) return;
+      cancelAnimationFrame(frame);
+      if (document.hidden || motion.matches || !margins.matches) return;
+      width = canvas.clientWidth;
+      height = canvas.clientHeight;
+      gutter = Math.max(
+        0,
+        (width - document.querySelector<HTMLElement>('.site')!.offsetWidth) / 2 - 36,
+      );
+      const scale = Math.min(devicePixelRatio, 2);
+      canvas.width = width * scale;
+      canvas.height = height * scale;
+      ctx.scale(scale, scale);
+      if (gutter > 0) frame = requestAnimationFrame(draw);
+    }
+    window.addEventListener(
+      'pointermove',
+      (e) => {
+        pointer.x = e.clientX;
+        pointer.y = e.clientY;
+      },
+      { passive: true },
+    );
+    document.documentElement.onpointerleave = () => {
+      pointer.x = pointer.y = -500;
+    };
+    window.addEventListener('resize', resize);
+    document.addEventListener('visibilitychange', resize);
+    motion.onchange = resize;
+    resize();
+  }
+</script>

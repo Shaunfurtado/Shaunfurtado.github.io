@@ -1,0 +1,37 @@
+---
+import type { work } from '../work';
+import Icon from './Icon.astro';
+import ProjectLogo from './ProjectLogo.astro';
+interface Props {
+  items: typeof work;
+  heading?: 'h2' | 'h3';
+}
+const { items, heading: Heading = 'h2' } = Astro.props;
+---
+
+<ul class="cards">
+  {items.map((project) => (
+    <li>
+      <a class="card" href={`/projects/${project.slug}/`}>
+        <div class="card-main">
+          <ProjectLogo project={project} />
+          <div>
+            <div class="card-title">
+              <Heading>{project.title}</Heading>
+              <Icon name="arrow-up-right" size={23} />
+            </div>
+            <p>{project.summary}</p>
+          </div>
+        </div>
+        <ul class="stack">
+          {project.stack.map(([icon, label]) => (
+            <li>
+              <Icon name={icon} />
+              {label}
+            </li>
+          ))}
+        </ul>
+      </a>
+    </li>
+  ))}
+</ul>

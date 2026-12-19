@@ -1,280 +1,91 @@
 ---
-import '../styles/global.css';
-import { getCollection } from 'astro:content';
-
-const allPosts = await getCollection('blog');
-const topPosts = allPosts
-  .filter((post) => !post.data.draft)
-  .sort(
-    (a, b) => b.data.pubDate.getTime() - a.data.pubDate.getTime(),
-  );
-
-const formatDate = (value: Date) =>
-  value.toLocaleDateString('en-GB', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  });
+import Layout from '../components/Layout.astro';
+import Icon from '../components/Icon.astro';
+import ProjectCards from '../components/ProjectCards.astro';
+import { publishedPosts } from '../posts';
+import { work } from '../work';
+const posts = await publishedPosts();
+const featured = [
+  'browser-agents-identity-infrastructure',
+  'context-engineering-ai-agents-working-state',
+];
+const essays = featured.flatMap((id) => posts.filter((p) => p.id === id));
 ---
 
-<!DOCTYPE html>
-<html lang="en" class="scroll-smooth">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Shaun Furtado</title>
-    <meta
-      name="description"
-      content="Personal portfolio of Shaun Furtado focused on systems architecture, AI agents, and deterministic infrastructure."
-    />
-    <meta property="og:title" content="Shaun Furtado" />
-    <meta
-      property="og:description"
-      content="Portfolio of systems architecture, intelligence, and deterministic engineering."
-    />
-    <meta property="og:url" content={Astro.url.href} />
-    <meta property="og:type" content="website" />
-
-    <script is:inline>
-      const savedTheme = (() => {
-        try {
-          return localStorage.getItem('theme');
-        } catch {
-          return null;
-        }
-      })();
-      const systemTheme = window.matchMedia('(prefers-color-scheme: light)').matches
-        ? 'light'
-        : 'dark';
-      document.documentElement.dataset.theme = savedTheme || systemTheme;
-    </script>
-  </head>
-  <body class="app-shell antialiased min-h-screen flex flex-col justify-between selection:bg-ink selection:text-void">
-    <header class="p-6 md:p-12 flex justify-between items-start fade-in-up">
-      <button
-        id="theme-toggle"
-        class="phase-toggle"
-        type="button"
-        aria-label="Switch appearance"
-      >
-        <span class="phase-aperture" aria-hidden="true">
-          <span></span>
-        </span>
-      </button>
-      <div class="text-right kicker">
-        <span>Loc: India</span><br />
-        <span id="utc-time">Time: --:--:--</span>
+<Layout
+  title="Home"
+  description="Shaun Furtado is a software engineer at Manasija Technologies building real-time data pipelines and AI agents for financial research."
+>
+  <section class="hello">
+    <div class="profile">
+      <img
+        class="portrait"
+        src="/shaun.jpg"
+        alt="Shaun Furtado"
+        width="400"
+        height="400"
+        fetchpriority="high"
+      />
+      <div class="intro">
+        <h1>Hey, I’m Shaun Furtado.</h1>
+        <p>
+          Software Engineer at <a href="https://manasija.in/">Manasija Technologies</a>
+        </p>
       </div>
-    </header>
-
-    <main class="flex-grow flex flex-col justify-center px-6 md:px-12 max-w-7xl mx-auto w-full py-20">
-      <div class="mb-24 fade-in-up delay-1 grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(14rem,22rem)] gap-12 md:items-end">
-        <div>
-          <h1 class="hero-name mb-6">
-            Shaun<br />Furtado.
-          </h1>
-          <p class="kicker text-sm md:text-base">
-            Systems Architect // Engineer
-          </p>
-        </div>
-        <div class="hero-index">
-          <span>Applied Intelligence</span>
-          <span>Low-Latency Infrastructure</span>
-          <span>Deterministic Control Planes</span>
-        </div>
-      </div>
-
-      <div class="grid grid-cols-1 md:grid-cols-12 gap-12 md:gap-6 mb-32 fade-in-up delay-2">
-        <div class="md:col-span-4 kicker pt-2">
-          [ Philosophy ]
-        </div>
-        <div class="md:col-span-8 lg:col-span-6">
-          <p class="text-xl md:text-3xl font-light leading-relaxed text-balance" style="color: var(--ink-soft);">
-            The technology stack is transient; the architectural principles are
-            permanent. I engineer deterministic systems in stochastic environments,
-            focusing on low-latency infrastructure, applied intelligence, and
-            mathematical precision. I build things to last.
-          </p>
-        </div>
-      </div>
-
-      <div class="grid grid-cols-1 md:grid-cols-12 gap-12 md:gap-6 fade-in-up delay-3">
-        <div class="md:col-span-4 kicker pt-2">
-          [ Domains ]
-        </div>
-        <div class="md:col-span-8 lg:col-span-8">
-          <ul class="space-y-8 md:space-y-12">
-            <li class="domain-item">
-              <h2 class="domain-title mb-3">
-                Applied Intelligence & Agentic Systems
-              </h2>
-              <p class="domain-copy md:text-lg max-w-2xl">
-                Designing multi-agent topologies and real-time inference engines.
-                Moving beyond wrappers to build deep, context-aware architectures that
-                operate autonomously.
-              </p>
-            </li>
-            <li class="domain-item">
-              <h2 class="domain-title mb-3">
-                High-Throughput Infrastructure
-              </h2>
-              <p class="domain-copy md:text-lg max-w-2xl">
-                Architecting native, low-resource pipelines capable of processing
-                extreme data volatility and real-time state synchronization with zero
-                tolerance for failure.
-              </p>
-            </li>
-            <li class="domain-item">
-              <h2 class="domain-title mb-3">
-                Deterministic Architecture
-              </h2>
-              <p class="domain-copy md:text-lg max-w-2xl">
-                Prioritizing sound mathematical models, strict privacy protocols, and
-                uncompromising system stability over developmental trends.
-              </p>
-            </li>
-          </ul>
-        </div>
-      </div>
-
-      <div class="grid grid-cols-1 md:grid-cols-12 gap-12 md:gap-6 mt-32 fade-in-up delay-4">
-        <div class="md:col-span-4 kicker pt-2">
-          [ Log ]
-        </div>
-        <div class="md:col-span-8 lg:col-span-8">
-          <ul class="space-y-2">
-            {topPosts.slice(0, 3).map((post) => (
-              <li class="group flex flex-col md:flex-row md:items-baseline gap-2 md:gap-8 signal-rule pt-6 pb-4">
-                <span class="font-mono text-xs w-28 shrink-0" style="color: var(--muted);">
-                  {formatDate(post.data.pubDate)}
-                </span>
-                <a
-                  href={`/blog/${post.id}/`}
-                  class="text-xl md:text-2xl font-light transition-colors duration-300"
-                  style="color: var(--ink-soft);"
-                >
-                  {post.data.title}
-                </a>
-              </li>
-            ))}
-          </ul>
-          <div class="mt-12">
-            <a
-              href="/blog/"
-              class="hover-line mono-link transition-colors"
-            >
-              -> Go to the Blog
-            </a>
-          </div>
-        </div>
-      </div>
-    </main>
-
-    <footer class="px-6 md:px-12 py-12 signal-rule flex flex-col md:flex-row justify-between items-end gap-8 fade-in-up delay-4">
-      <div class="flex flex-col gap-4 font-mono text-sm uppercase tracking-widest">
-        <div class="kicker mb-2">[ Destinations ]</div>
-        <a href="/blog/" class="hover-line text-ink w-max">
-          -> The Archive
+      <div class="social">
+        <a href="https://github.com/Shaunfurtado">
+          <Icon name="github" />
+          GitHub
         </a>
-        <a
-          href="https://github.com/Shaunfurtado"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="hover-line text-ink w-max"
-        >
-          -> GitHub
+        <a href="https://www.linkedin.com/in/shaun-furtado/">
+          <Icon name="brand-linkedin-filled" />
+          LinkedIn
         </a>
-        <a
-          href="https://linkedin.com/in/shaun-furtado-16579722b/"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="hover-line text-ink w-max"
-        >
-          -> LinkedIn
-        </a>
-        <a href="mailto:shaunf1801@gmail.com" class="hover-line text-ink w-max">
-          -> Email
+        <a href="/contact/">
+          <Icon name="mail" />
+          Contact me
         </a>
       </div>
-
-      <div class="text-right"></div>
-    </footer>
-
-    <div id="phase-transition" class="phase-transition" aria-hidden="true"></div>
-
-    <script>
-      const root = document.documentElement;
-      const themeToggle = document.getElementById('theme-toggle');
-      const mediaQuery = window.matchMedia('(prefers-color-scheme: light)');
-      let phaseChanging = false;
-
-      function systemTheme() {
-        return mediaQuery.matches ? 'light' : 'dark';
-      }
-
-      function storedTheme() {
-        try {
-          return localStorage.getItem('theme');
-        } catch {
-          return null;
-        }
-      }
-
-      function setTheme(theme, persist = true) {
-        root.dataset.theme = theme;
-        if (persist) {
-          try {
-            localStorage.setItem('theme', theme);
-          } catch {}
-        }
-        themeToggle?.setAttribute(
-          'aria-label',
-          `Switch to ${theme === 'light' ? 'dark' : 'light'} appearance`,
-        );
-      }
-
-      themeToggle?.addEventListener('click', () => {
-        if (phaseChanging) return;
-        const next = (root.dataset.theme || systemTheme()) === 'light' ? 'dark' : 'light';
-        phaseChanging = true;
-        root.dataset.nextTheme = next;
-        root.classList.add('phase-shifting');
-
-        window.setTimeout(() => setTheme(next), 260);
-        window.setTimeout(() => {
-          root.classList.remove('phase-shifting');
-          delete root.dataset.nextTheme;
-          phaseChanging = false;
-        }, 720);
-      });
-
-      mediaQuery.addEventListener('change', () => {
-        if (!storedTheme()) {
-          root.dataset.theme = systemTheme();
-          themeToggle?.setAttribute(
-            'aria-label',
-            `Switch to ${root.dataset.theme === 'light' ? 'dark' : 'light'} appearance`,
-          );
-        }
-      });
-
-      requestAnimationFrame(() => root.classList.add('theme-ready'));
-      themeToggle?.setAttribute(
-        'aria-label',
-        `Switch to ${(root.dataset.theme || systemTheme()) === 'light' ? 'dark' : 'light'} appearance`,
-      );
-
-      function updateTime() {
-        const timeElement = document.getElementById('utc-time');
-        const now = new Date();
-        const hours = String(now.getUTCHours()).padStart(2, '0');
-        const minutes = String(now.getUTCMinutes()).padStart(2, '0');
-        const seconds = String(now.getUTCSeconds()).padStart(2, '0');
-        timeElement.textContent = `Time: ${hours}:${minutes}:${seconds} UTC`;
-      }
-
-      setInterval(updateTime, 1000);
-      updateTime();
-    </script>
-  </body>
-</html>
+    </div>
+    <div class="bio">
+      <p>
+        I build real-time data pipelines and AI agents for financial research, mostly in Python and
+        TypeScript.
+      </p>
+      <p>
+        Lately I’ve been working on a deceptively simple problem: how do you keep a conversation
+        going <a href="/projects/myuki-chat/#reconnect">when the connection drops?</a>
+      </p>
+    </div>
+  </section>
+  <section class="selected">
+    <div class="section-title">
+      <h2>Selected projects</h2>
+      <a class="link" href="/projects/">
+        All projects <Icon name="arrow-up-right" />
+      </a>
+    </div>
+    <ProjectCards items={work.slice(0, 2)} heading="h3" />
+  </section>
+  <section class="writing">
+    <h2>
+      <a href="/blog/">Writing</a>
+    </h2>
+    <ul class="essays">
+      {essays.map(({ id, data }) => (
+        <li>
+          <a class="row" href={`/blog/${id}/`}>
+            <span>{data.title}</span>
+            <time datetime={data.pubDate.toISOString()}>
+              {data.pubDate.toLocaleDateString('en-GB', {
+                month: 'short',
+                year: 'numeric',
+                timeZone: 'UTC',
+              })}
+            </time>
+          </a>
+        </li>
+      ))}
+    </ul>
+  </section>
+</Layout>

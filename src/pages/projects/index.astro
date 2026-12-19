@@ -1,0 +1,33 @@
+---
+import Layout from '../../components/Layout.astro';
+import ProjectCards from '../../components/ProjectCards.astro';
+import { work } from '../../work';
+---
+
+<Layout
+  title="Projects"
+  description="Selected engineering work in financial research, conversational AI and real-time data delivery."
+>
+  <h1>Projects</h1>
+  <p class="lede">
+    A few things I’ve built at <a href="https://manasija.in/">Manasija Technologies</a>.
+  </p>
+  <ProjectCards items={work} />
+  <section class="experience">
+    <h2>Experience</h2>
+    <ul>
+      <li class="row">
+        <span>
+          Manasija Technologies <small>Software Engineer</small>
+        </span>
+        <time>Jun 2025 – Present</time>
+      </li>
+      <li class="row">
+        <span>
+          Ardelis Technologies <small>AI Intern</small>
+        </span>
+        <time>Feb – May 2025</time>
+      </li>
+    </ul>
+  </section>
+</Layout>

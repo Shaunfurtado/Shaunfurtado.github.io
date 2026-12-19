@@ -1,42 +1,29 @@
-# Shaun Furtado – Portfolio
+# Shaun Furtado · Portfolio
 
-Portfolio source now uses Astro with static route generation for:
+[Portfolio](https://shaunfurtado.is-a.dev/) built with Astro, TypeScript and MDX. The homepage combines a short bio, selected projects and two featured essays. The theme switch remembers the reader’s preference. Motion follows the device’s reduced-motion setting.
 
-- Home page: `/`
-- Blog index: `/blog/`
-- Individual posts: `/blog/[slug]/`
+## Development
 
-Live site: https://shaunfurtado.is-a.dev/
+Use Node.js 22.12 or newer.
 
-> “Simplicity is not about making things easy. It is about making things clear.”
-
-## Local development
-
-Install and run:
-
-```bash
+```sh
 npm ci
 npm run dev
-```
-
-Build locally:
-
-```bash
+npm run check
+npm test
 npm run build
 ```
 
-## Content model
+Project descriptions and case studies live in `src/work.ts`. The Myuki disconnect demo runs entirely in the browser with synthetic data.
 
-Blog posts live in `src/content/blog/` as Markdown or MDX and are validated by Astro content collections.
+Essays live in `src/content/blog/`. The archive lists non-drafts when their `publishAt` date (or `pubDate` if omitted) has passed at build time. Existing direct article URLs stay available unless explicitly gated by `publishAt` or `draft`. Rebuild after a scheduled date to refresh the static lists.
+
+## Contact
+
+The form sends a name, reply address and message to the write-only Cloudflare Worker in `contact-worker/`. Messages appear in the private Workers KV namespace `shaun-portfolio-inbox` under `message:` keys. The Worker does not forward email. No inbox credentials are sent to the browser.
+
+The site uses the deployed Worker by default, including on port 4321 during development. To use local storage instead, run `wrangler dev --local --config contact-worker/wrangler.jsonc` and set `PUBLIC_CONTACT_ENDPOINT=http://127.0.0.1:8787/submit` in `.env.local` before starting Astro. The automated tests use an in-memory inbox.
 
 ## Deployment
 
-`main` is wired for GitHub Pages static deploy with:
-
-- `npm run build`
-- `astro build` output to `dist/`
-- Automatic deployment via workflow at `.github/workflows/deploy-astro.yml`
-
-The old Next.js iteration of this portfolio remains preserved in branch `v1`.
-
-If you’d like to get in touch, you can reach me at `shaunf1801@gmail.com`.
+GitHub Pages builds `main` via `.github/workflows/deploy-astro.yml`. The contact Worker is deployed separately. The original Next.js portfolio is preserved on `v1` and the previous Astro site on `v2`.

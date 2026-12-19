@@ -1,0 +1,116 @@
+---
+import Icon from './Icon.astro';
+---
+
+<section class="demo" id="reconnect" hidden aria-labelledby="demo-heading">
+  <h2 id="demo-heading">Try a disconnect</h2>
+  <p>
+    This browser simulation uses a sample reply. Disconnect the viewer while the reply is streaming,
+    then reconnect to catch up.
+  </p>
+  <div class="player">
+    <div class="player-top">
+      <span id="stream-status" role="status">
+        Ready
+      </span>
+      <span id="progress">0 / 0 chunks</span>
+    </div>
+    <progress value="0" aria-label="Chunks generated"></progress>
+    <p class="sample" aria-live="off">
+      What changed in the latest report?
+    </p>
+    <p class="buffer">Start the reply, then try disconnecting.</p>
+    <div class="controls">
+      <button class="primary" type="button" id="stream-run">
+        <Icon name="player-play" size={19} /> <span>Start reply</span>
+      </button>
+      <button type="button" id="stream-link" disabled>
+        Disconnect
+      </button>
+    </div>
+  </div>
+</section>
+<script>
+  const demo = document.querySelector<HTMLElement>('#reconnect')!;
+  const reply = demo.querySelector<HTMLElement>('.buffer')!;
+  const status = demo.querySelector<HTMLElement>('#stream-status')!;
+  const count = demo.querySelector<HTMLElement>('#progress')!;
+  const bar = demo.querySelector('progress')!;
+  const start = demo.querySelector<HTMLButtonElement>('#stream-run')!;
+  const toggle = demo.querySelector<HTMLButtonElement>('#stream-link')!;
+  const chunks = [
+    'Revenue grew',
+    ' from ₹100 crore',
+    ' to ₹112 crore,',
+    ' up 12%.',
+    ' Most of that',
+    ' increase came',
+    ' from higher',
+    ' sales volume.',
+    ' Operating costs',
+    ' rose faster',
+    ' than revenue,',
+    ' so the',
+    ' operating margin',
+    ' fell from',
+    ' 18% to 16%.',
+    ' The next',
+    ' thing to check',
+    ' is whether',
+    ' those costs',
+    ' will recur.',
+  ];
+  let generated = 0;
+  let seen = 0;
+  let connected = true;
+  let recovered = 0;
+  let timer: number;
+  bar.max = chunks.length;
+  function update() {
+    if (connected) {
+      reply.textContent += chunks.slice(seen, generated).join('');
+      seen = generated;
+    }
+    bar.value = generated;
+    count.textContent = generated + ' / ' + chunks.length + ' chunks';
+    toggle.textContent = connected ? 'Disconnect' : 'Reconnect';
+    const complete = generated === chunks.length;
+    toggle.disabled = connected && complete;
+    start.disabled = !connected || !complete;
+    const nextStatus = !connected
+      ? 'Offline · reply buffered'
+      : complete
+        ? 'Reply complete' + (recovered ? ' · ' + recovered + ' recovered' : '')
+        : 'Streaming';
+    if (status.textContent !== nextStatus) status.textContent = nextStatus;
+    if (complete) clearInterval(timer);
+  }
+  start.onclick = () => {
+    generated = 1;
+    seen = 0;
+    recovered = 0;
+    reply.textContent = '';
+    start.querySelector('span')!.textContent = 'Replay';
+    timer = window.setInterval(() => {
+      generated++;
+      update();
+    }, 580);
+    update();
+  };
+  toggle.onclick = () => {
+    connected = !connected;
+    const missed = generated - seen;
+    if (connected) recovered += missed;
+    update();
+    if (connected && missed)
+      status.textContent =
+        'Recovered ' +
+        missed +
+        ' chunk' +
+        (missed === 1 ? '' : 's') +
+        (generated === chunks.length ? ' · complete' : '');
+  };
+  count.textContent = '0 / ' + chunks.length + ' chunks';
+  demo.hidden = false;
+  if (location.hash === '#reconnect') demo.scrollIntoView();
+</script>

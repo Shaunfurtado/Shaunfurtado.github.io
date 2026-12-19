@@ -1,95 +1,101 @@
 ---
-import '../../styles/global.css';
-import { getCollection } from 'astro:content';
-import ThemeSwitch from '../../components/ThemeSwitch.astro';
-
-const allPosts = await getCollection('blog');
-const now = Date.now();
-const posts = allPosts
-  .filter((post) => !post.data.draft && (!post.data.publishAt || post.data.publishAt.getTime() <= now))
-  .sort((a, b) => b.data.pubDate.getTime() - a.data.pubDate.getTime());
-
-const formatDate = (value: Date) =>
-  value.toLocaleDateString('en-GB', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  });
+import Layout from '../../components/Layout.astro';
+import Icon from '../../components/Icon.astro';
+import { publishedPosts, postTopics, topics, formatDate } from '../../posts';
+const posts = await publishedPosts();
 ---
 
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Blog | Shaun Furtado</title>
-    <meta
-      name="description"
-      content="Notes and essays on systems architecture, deterministic engineering, AI infrastructures, and software craft."
-    />
-    <meta property="og:title" content="Blog | Shaun Furtado" />
-    <meta
-      property="og:description"
-      content="Notes and essays on systems architecture, deterministic engineering, AI infrastructures, and software craft."
-    />
-    <meta property="og:type" content="website" />
-    <meta property="og:url" content={Astro.url.href} />
-    <meta name="robots" content="index, follow" />
-
-    <script is:inline>
-      const savedTheme = (() => {
-        try {
-          return localStorage.getItem('theme');
-        } catch {
-          return null;
-        }
-      })();
-      const systemTheme = window.matchMedia('(prefers-color-scheme: light)').matches
-        ? 'light'
-        : 'dark';
-      document.documentElement.dataset.theme = savedTheme || systemTheme;
-    </script>
-  </head>
-  <body class="app-shell antialiased">
-    <main class="max-w-4xl mx-auto px-6 py-8 md:py-12 space-y-10">
-      <header class="blog-topbar">
-        <ThemeSwitch />
-        <a href="/" class="mono-link hover-line">← Portfolio</a>
-      </header>
-      <p class="kicker">[ Archive ]</p>
-      <h1 class="text-4xl md:text-6xl font-black" style="letter-spacing: 0; color: var(--ink);">
-        Blog
-      </h1>
-      <p class="essay-copy text-lg md:text-xl max-w-2xl">
-        Practical notes from current work and experiments across architecture,
-        inference systems, and infrastructure.
-      </p>
-
-      <div class="space-y-6">
-        {posts.map((post) => (
-          <article class="signal-rule pt-6">
-            <p class="font-mono text-xs mb-2" style="color: var(--muted);">
-              {formatDate(post.data.pubDate)}
-            </p>
-            <h2 class="text-2xl md:text-3xl mb-2" style="color: var(--ink); letter-spacing: 0;">
-              <a href={`/blog/${post.id}/`} class="hover:underline">
-                {post.data.title}
-              </a>
-            </h2>
-            <p class="essay-copy max-w-2xl">{post.data.description}</p>
-          </article>
-        ))}
-
-        {posts.length === 0 && (
-          <p style="color: var(--muted);">No blog posts are published yet.</p>
-        )}
-      </div>
-
-      <p class="pt-6">
-        <a href="/" class="mono-link hover-line">
-          -> Back home
+<Layout
+  title="Writing"
+  description="Notes on AI agents, backend systems and what happens when things go wrong."
+>
+  <h1>Writing</h1>
+  <p class="lede">Notes on AI agents, backend systems and what happens when things go wrong.</p>
+  <div class="filters" hidden>
+    <div role="group" aria-label="Filter by topic">
+      {['All posts', ...Object.keys(topics)].map((topic, i) => (
+        <button type="button" aria-pressed={i === 0} data-topic={i ? topic : ''}>
+          {topic}
+        </button>
+      ))}
+    </div>
+    <button
+      class="icon-button"
+      id="open-search"
+      aria-expanded="false"
+      aria-controls="search"
+      aria-label="Search writing"
+    >
+      <Icon name="search" size={25} />
+      <Icon name="x" size={25} />
+    </button>
+  </div>
+  <input
+    type="search"
+    id="search"
+    aria-label="Search posts"
+    placeholder="Search titles, summaries and tags"
+    hidden
+  />
+  <ul class="essays archive">
+    {posts.map((post) => (
+      <li
+        data-topics={postTopics(post).join('|')}
+        data-index={[post.data.description, ...(post.data.tags ?? [])].join(' ')}
+      >
+        <a class="row" href={`/blog/${post.id}/`}>
+          <span>{post.data.title}</span>
+          <time datetime={post.data.pubDate.toISOString()}>{formatDate(post.data.pubDate)}</time>
         </a>
-      </p>
-    </main>
-  </body>
-</html>
+      </li>
+    ))}
+  </ul>
+  <p role="status" id="empty" hidden>
+    No matching posts. Try another topic or search term.
+  </p>
+</Layout>
+<script>
+  const controls = document.querySelector<HTMLElement>('.filters')!;
+  const topics = controls.querySelectorAll<HTMLButtonElement>('[data-topic]');
+  const trigger = document.querySelector<HTMLButtonElement>('#open-search')!;
+  const search = document.querySelector<HTMLInputElement>('#search')!;
+  const rows = document.querySelectorAll<HTMLElement>('.archive li');
+  const empty = document.getElementById('empty')!;
+  let topic = '';
+  function filter() {
+    const terms = search.value.toLowerCase().trim().split(/\s+/);
+    let count = 0;
+    for (const row of rows) {
+      const text = (row.textContent + ' ' + row.dataset.index).toLowerCase();
+      row.hidden =
+        Boolean(topic && !row.dataset.topics?.split('|').includes(topic)) ||
+        !terms.every((term) => text.includes(term));
+      if (!row.hidden) count++;
+    }
+    empty.hidden = count > 0;
+  }
+  controls.hidden = false;
+  topics.forEach(
+    (button) =>
+      (button.onclick = () => {
+        topic = button.dataset.topic ?? '';
+        topics.forEach((option) => option.setAttribute('aria-pressed', String(option === button)));
+        filter();
+      }),
+  );
+  trigger.onclick = () => {
+    search.hidden = !search.hidden;
+    trigger.setAttribute('aria-expanded', String(!search.hidden));
+    trigger.setAttribute('aria-label', search.hidden ? 'Search writing' : 'Close search');
+    if (!search.hidden) search.focus();
+    else {
+      search.value = '';
+      filter();
+      trigger.focus();
+    }
+  };
+  search.oninput = filter;
+  search.onkeydown = (e) => {
+    if (e.key === 'Escape') trigger.click();
+  };
+</script>

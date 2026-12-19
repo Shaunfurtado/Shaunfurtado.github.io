@@ -1,0 +1,16 @@
+---
+import Layout from '../components/Layout.astro';
+import Icon from '../components/Icon.astro';
+---
+
+<Layout title="Page not found" description="This page could not be found." noindex>
+  <h1>Page not found</h1>
+  <p class="lede">
+    This link may have changed. You can browse my <a href="/projects/">projects</a> or{' '}
+    <a href="/blog/">writing</a>.
+  </p>
+  <a class="link" href="/">
+    <Icon name="arrow-left" />
+    Back home
+  </a>
+</Layout>
