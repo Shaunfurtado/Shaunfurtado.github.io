@@ -20,9 +20,9 @@ Essays live in `src/content/blog/`. The archive lists non-drafts when their `pub
 
 ## Contact
 
-The form sends a name, reply address and message to the write-only Cloudflare Worker in `contact-worker/`. Messages appear in the private Workers KV namespace `shaun-portfolio-inbox` under `message:` keys. The Worker does not forward email. No inbox credentials are sent to the browser.
+The write-only Worker in `contact-worker/` forwards submissions through a Cloudflare service binding to [Forms](https://github.com/Shaunfurtado/Forms). Forms validates the fields, saves each message in the private inbox, and forwards the name, reply address and message to Discord. The public contact Worker has no inbox or webhook credentials.
 
-The site uses the deployed Worker by default, including on port 4321 during development. To use local storage instead, run `wrangler dev --local --config contact-worker/wrangler.jsonc` and set `PUBLIC_CONTACT_ENDPOINT=http://127.0.0.1:8787/submit` in `.env.local` before starting Astro. The automated tests use an in-memory inbox.
+The default endpoint uses the live service, including on port 4321 during development. For a local test, start the Forms Worker locally, run `wrangler dev --local --port 8789 --config contact-worker/wrangler.jsonc` in this repository and set `PUBLIC_CONTACT_ENDPOINT=http://127.0.0.1:8789/submit` in `.env.local` before starting Astro. Automated tests mock the service binding. Validation and delivery tests live in the Forms project.
 
 ## Deployment
 
