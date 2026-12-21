@@ -27,3 +27,5 @@ The default endpoint uses the live service, including on port 4321 during develo
 ## Deployment
 
 GitHub Pages builds `main` via `.github/workflows/deploy-astro.yml`. The contact Worker is deployed separately. The original Next.js portfolio is preserved on `v1` and the previous Astro site on `v2`.
+
+The shared layout loads Google Analytics 4 only on the production origin configured in `astro.config.mjs`. Local development and previews skip tracking. The build keeps both `/sitemap-index.xml` and the former `/sitemap.xml` address available to crawlers.

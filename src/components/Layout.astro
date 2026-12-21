@@ -11,6 +11,8 @@ interface Props {
 const { title, description, date, noindex } = Astro.props;
 const path = Astro.url.pathname.replace(/\/?$/, '/');
 const canonical = new URL(path, Astro.site);
+const siteOrigin = canonical.origin;
+const measurementId = 'G-Z3M91PDZ2Y';
 const pageTitle = path === '/' ? 'Shaun Furtado · Software Engineer' : title + ' | Shaun Furtado';
 const links = [
   ['Home', '/'],
@@ -33,14 +35,29 @@ const section = path === '/thanks/' ? '/contact/' : path;
       } catch {}
     </script>
     <title>{pageTitle}</title>
+    <script is:inline define:vars={{ siteOrigin, measurementId }}>
+      // Static previews use the same HTML as production. Only track the public site.
+      if (location.origin === siteOrigin) {
+        window.dataLayer = window.dataLayer || [];
+        window.gtag = function () {
+          window.dataLayer.push(arguments);
+        };
+        window.gtag('js', new Date());
+        window.gtag('config', measurementId);
+        const tag = document.createElement('script');
+        tag.async = true;
+        tag.src = 'https://www.googletagmanager.com/gtag/js?id=' + measurementId;
+        document.head.append(tag);
+      }
+    </script>
     <meta name="description" content={description} />
-    <link rel="canonical" href={canonical} />
+    {!noindex && <link rel="canonical" href={canonical} />}
     <link rel="icon" type="image/jpeg" href="/shaun.jpg" />
     {noindex && <meta name="robots" content="noindex" />}
     <meta property="og:title" content={pageTitle} />
     <meta property="og:description" content={description} />
     <meta property="og:type" content={date ? 'article' : 'website'} />
-    <meta property="og:url" content={canonical} />
+    {!noindex && <meta property="og:url" content={canonical} />}
     <meta property="og:image" content={new URL('/shaun.jpg', Astro.site)} />
     {date && <meta property="article:published_time" content={date.toISOString()} />}
   </head>

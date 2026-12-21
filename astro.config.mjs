@@ -11,7 +11,10 @@ export default defineConfig({
   site: 'https://shaunfurtado.is-a.dev',
   output: 'static',
   devToolbar: { enabled: false },
-  integrations: [sitemap(), mdx()],
+  integrations: [
+    sitemap({ filter: (url) => new URL(url).pathname !== '/thanks/' }),
+    mdx(),
+  ],
 
   vite: {
     plugins: [tailwindcss()],
