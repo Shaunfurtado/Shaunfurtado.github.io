@@ -4,7 +4,7 @@
 
 ## Development
 
-Use Node.js 22.12 or newer.
+Use Node.js 24 to match the GitHub Pages build. Astro requires at least Node.js 22.23.4.
 
 ```sh
 npm ci
