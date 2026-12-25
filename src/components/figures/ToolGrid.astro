@@ -1,0 +1,82 @@
+---
+import Figure from '../Figure.astro';
+const rows = 8;
+const columns = 25;
+const limits: [number, string][] = [
+  [3, 'called'],
+  [24, 'attached'],
+  [140, 'allowed'],
+  [200, 'exists'],
+];
+const dots = Array.from({ length: rows * columns }, (_, i) => ({
+  x: 10 + Math.floor(i / rows) * 20,
+  y: 10 + (i % rows) * 20,
+  kind: limits.find(([end]) => i < end)![1],
+}));
+const legend = [
+  ['exists', '200', 'exist'],
+  ['allowed', '140', 'this person may use'],
+  ['attached', '24', 'sent with this request'],
+  ['called', '3', 'get called'],
+];
+---
+
+<Figure
+  caption="An illustrative catalog. Most of the work is deciding which dots the model never has to see."
+  alt="A grid of 200 dots standing for tools. 140 are allowed for this person, 24 of those are attached to the request, and 3 are called."
+>
+  <svg class="draw" viewBox="0 0 500 160">
+    {dots.map(({ x, y, kind }) => <circle cx={x} cy={y} r="5.6" class={kind} />)}
+  </svg>
+  <ul>
+    {
+      legend.map(([kind, count, label]) => (
+        <li>
+          <svg viewBox="0 0 14 14" width="14" height="14">
+            <circle cx="7" cy="7" r="5.6" class={kind} />
+          </svg>
+          <b>{count}</b> {label}
+        </li>
+      ))
+    }
+  </ul>
+</Figure>
+
+<style>
+  circle {
+    stroke-width: 1.2;
+  }
+  .exists {
+    fill: none;
+    stroke: var(--edge);
+  }
+  .allowed {
+    fill: color-mix(in srgb, var(--muted) 38%, transparent);
+    stroke: none;
+  }
+  .attached {
+    fill: var(--ink);
+    stroke: none;
+  }
+  .called {
+    fill: var(--accent);
+    stroke: none;
+  }
+  ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4em 1.5em;
+    margin-top: 1.2em;
+    list-style: none;
+  }
+  li {
+    display: flex;
+    align-items: center;
+    gap: 0.4em;
+  }
+  b {
+    color: var(--ink);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+</style>

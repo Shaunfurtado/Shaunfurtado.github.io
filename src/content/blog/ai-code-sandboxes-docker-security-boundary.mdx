@@ -1,7 +1,7 @@
 ---
-title: Designing a Code Sandbox for an AI Agent on a Machine You Don't Control
-description: A runtime fallback chain from microVMs to gVisor, the container flags that matter, memory-first admission, a network design with no exceptions, and the bugs hiding in workspace snapshots.
-pubDate: '2026-11-03'
+title: Running code a language model wrote
+description: How much of your kernel an agent’s Python can touch, how it gets data without a network, and why stopping a script is harder than starting one.
+pubDate: '2026-10-13'
 tags:
 - ai-agents
 - docker
@@ -11,97 +11,71 @@ tags:
 author: Shaun Furtado
 draft: false
 canonicalURL: https://shaunfurtado.is-a.dev/blog/ai-code-sandboxes-docker-security-boundary/
-seoTitle: 'AI Code Sandbox Design: MicroVMs, gVisor, and Failure Modes'
+seoTitle: 'AI code sandboxes: containers, gVisor and microVMs compared'
 series: Systems in Practice
 articleId: 2
 ---
-import ArticleDiagram from '/src/components/ArticleDiagram.astro';
+import KernelWalls from '/src/components/figures/KernelWalls.astro';
 
-Letting an agent write and run Python is one of the most useful things you can give it. An analyst can ask it to reshape a spreadsheet export, compute rolling returns, chart a breakdown, or clean up a CSV that came out of some web portal. It's also the tool I'd worry about most, because it runs code a language model wrote — on a server that probably holds credentials for other systems.
+Give an agent a Python interpreter and it gets noticeably better at its job. Questions that used to end in shaky mental arithmetic become six lines of pandas and a correct answer.
 
-This post is about how I'd build that sandbox when it has to run in a self-hosted deployment: on a customer's server, with hardware you don't choose and nobody on hand to babysit it.
+You've also agreed to run code written by something that reads strangers' web pages all day, probably on a server that holds credentials for other systems. That deserves some thought about walls.
 
-## Make the sandbox a separate service with nothing worth stealing
+## How much kernel do you want to share?
 
-The API process should never execute model-written code itself. Put execution behind a separate service — call it the sandbox broker — and have the API mint a short-lived signed grant for each request: who it's for, when it expires, which capability it covers (run code, or write a file into the workspace), and which session it belongs to. The broker checks the signature, the expiry, and the capability before anything else.
+A container gives a process its own view of files, processes and users. Underneath, it's still talking to the same kernel as everything else on the machine. In January 2024 a bug in runc, the program that starts most containers, [leaked a file descriptor](https://github.com/opencontainers/runc/security/advisories/GHSA-xr7r-f8xq-vfvv) through which a container could reach the host's filesystem. It was patched quickly. It also showed how thin that layer is.
 
-Be honest about what that grant gives you. If the broker doesn't keep a record of used nonces, grants are short-lived, not single-use, and the TTL is your replay window. That's a reasonable trade for a stateless broker, as long as nobody claims the stronger guarantee.
+So the useful question about any sandbox is how much of the real kernel the code inside can touch.
 
-What the guest *doesn't* get matters as much. It shouldn't mount the application's data volume, any browser profiles, or the artifact store. It shouldn't receive the Redis password or any encryption key. I'd also give the broker a hard-coded list of host paths it refuses to mount — `/etc`, `/root`, `/home`, the Docker socket, and the application's own state directory — so a configuration mistake can't quietly hand the guest the host.
+<KernelWalls />
 
-## Pick the runtime from what the host can actually do
+[gVisor](https://gvisor.dev/docs/) puts a second kernel, written in Go, between the program and the real one, and answers system calls itself. A microVM goes further. The guest gets a whole Linux kernel, and the boundary is hardware virtualization. [Firecracker](https://firecracker-microvm.github.io/), which AWS Lambda is built on, advertises boot times under 125 ms and less than 5 MiB of overhead per VM, so "a virtual machine for every script" is a normal thing to say now.
 
-You don't control the customer's hardware, so choose the strongest isolation available at startup and report which one you got:
+If your software runs on other people's servers, you don't get to pick. Some hosts offer `/dev/kvm` and plenty of cloud VMs don't. Find out what's there, use the strongest option, and tell the operator which one they got. If nothing on the host can isolate the code, switch the feature off and say why. A sandbox that turns into a plain subprocess when nobody's looking is worse than having none, because people go on trusting it.
 
-```python
-def pick_runtime(host) -> Runtime:
-    if host.has_kvm:
-        return Runtime("microvm", reason="KVM available")
-    if host.has_runsc:
-        return Runtime("gvisor", reason="runsc registered with Docker")
-    if settings.allow_plain_docker:
-        return Runtime("docker", reason="operator opt-in, dev only")
-    return Runtime.unavailable("no isolating runtime on this host")
-```
+And check what actually ran. It's easy to spend an afternoon benchmarking "the gVisor setup" before noticing in the logs that every run fell through to something else.
 
-A microVM when the host exposes `/dev/kvm`. Otherwise [gVisor](https://gvisor.dev/docs/), which intercepts syscalls in a user-space kernel. Plain Docker only if an operator explicitly opts in, and labelled as such in the health check so nobody mistakes it for isolation. If none of those is available, the tool is unavailable and the agent says so.
+## What the code doesn't get
 
-Then the container flags. They're a boring list, and every item is there for a reason:
+The rest of the lockdown is unglamorous, and most of it is deciding what to leave out:
 
-```python
-client.containers.run(
-    "python:3.12-slim",
-    command=["sleep", "infinity"],
-    network_mode="none",
-    read_only=True,
-    tmpfs={"/tmp": "size=64m"},
-    cap_drop=["ALL"],
-    security_opt=["no-new-privileges"],
-    mem_limit="512m",
-    nano_cpus=1_000_000_000,
-    runtime="runsc",
-)
-```
+- **No network.** More on that in a moment.
+- **No root, no capabilities,** and no way to gain either.
+- **No writable system.** One workspace directory and a small temp folder are enough.
+- **No secrets.** They shouldn't be in the environment, on a mount, or anywhere the code could stumble on them.
+- **No unlimited anything.** Cap memory, CPU, time, output and the number of processes. A fork bomb is one line of Python.
+- **No Docker socket.** Whoever can talk to the Docker daemon can start a container with the host's root directory mounted inside it. [Docker's own docs](https://docs.docker.com/engine/security/#docker-daemon-attack-surface) spell this out.
 
-Code runs by `exec`-ing into that sleeping container. On timeout, kill the whole container, not just the Python process — a forked child or a stuck thread shouldn't outlive the request. Keep the workspace outside the container so it survives the kill.
+Something still has to talk to Docker to start these guests. Make it a small service with that one job, and keep it apart from your API.
 
-<ArticleDiagram stem="02-ai-code-sandboxes-docker-security-boundary" alt="Fig. 1 — The API mints a short-lived grant and writes tool data into the workspace. The broker verifies the grant, checks memory, and runs code in the strongest runtime the host supports, with no network." />
+## Data without a network
 
-## No network, and no exception path
+Cutting the network sounds crippling until you ask what the code wanted it for. Nearly always it wants data, and something you trust can fetch that.
 
-It's tempting to design a "network profile" the agent can request when it needs to fetch something. I'd leave it out. The guest gets `network_mode: none`, and there is no way to open it.
+The simple version puts files in the workspace before the script starts. The better version lets the script ask. It writes a request to its standard output, a trusted process outside performs the call with the user's permissions, and the answer comes back on standard input. The script thinks it called a function. The credentials never went near it. Cloudflare describes the same shape in its [Code Mode](https://blog.cloudflare.com/code-mode/) post.
 
-The agent still needs data, so the trusted side writes it in. When a tool returns something large — a price history, a fetched web page, a downloaded file — the harness saves it as a file in the session's workspace and keeps a small index the code can read. The model doesn't have to paste 40,000 rows into a code cell, and the sandbox never needs credentials to fetch anything.
+If you build one of these, mark each request with a random prefix that's new for every run. Otherwise the script might print a web page that happens to contain something shaped like a request, and your trusted process will go and carry it out.
 
-Output deserves the same suspicion as input. Anything the code produces for the user should be in one deliverables directory, and every path handed back for download should be resolved and checked against it. A path outside that directory is an error, not something to skip quietly.
+Remember too that a guest with no network can still reach whatever its tools can reach. If one tool reads private records and another fetches arbitrary URLs, a script can carry the first to the second. The permission checks belong on that bridge, on every call.
 
-## Capacity is a memory problem
+## The save that slowed everything down
 
-On a single machine, what runs out first is memory — not CPU, and not the number of containers. So admission should be a formula, not a hope:
+Here's a mistake that looks like good engineering. Files have to survive between runs, so after each run you copy the workspace out of the guest and store it somewhere safe.
 
-```python
-def free_slots(mem_available_mib, reserve_mib=1024, per_guest_mib=512):
-    return int((mem_available_mib / 1.2 - reserve_mib) // per_guest_mib)
-```
+Say you copy it out in 48 KB pieces, and each piece costs one call into the guest at around 25 ms. An empty workspace saves instantly. Now a user uploads 50 MB of CSVs. That's roughly 1,100 calls, so every script they run takes an extra 27 seconds, including the one that prints "hello". The delay has nothing to do with the program, and nobody would think to blame the folder next to it.
 
-Two details matter more than the formula. Count guests that are still *starting* against capacity before their expensive startup finishes, or a burst of requests will all pass admission and then all start at once. And charge existing guests their full memory limit, not their current usage — a guest that's idle now can allocate its whole limit a second later.
+Copying has quieter problems as well. If you archive a folder while something is still writing to it, `tar` finishes and exits with status 1 to tell you the archive may not match. Ignore that code and you'll save a stale copy, report a successful upload, and then fail to find the file.
 
-Add a global ceiling, one slot per user session, and an idle TTL. When a session goes idle, snapshot its workspace to a tarball and free the slot. The next request restores it.
+I'd turn the design around. Keep one durable directory on the host as the only copy, mount it into whichever guest is running, and make the guests disposable. There's nothing left to export. Listing files or downloading a report doesn't need a guest at all.
 
-## Bugs worth designing against
+Health checks can hurt you the same way. Starting a container to prove that containers work is a fine idea at boot. On every request, the check can easily cost more than the script. Probe in the background, remember the answer, and mark the runtime down when a real run fails.
 
-**A "local mode" that's really a subprocess.** Development setups often run untrusted code as a plain subprocess for convenience, with a comment saying it isn't a security boundary. That comment won't stop anyone shipping it. Make even the dev runtime a real container with no network and no capabilities. On Docker Desktop you may not be able to bind-mount a subdirectory of a named volume into a child container. Keeping the workspace inside the container and moving files with Docker's archive API is slower, but it's correct.
+## Stopping it
 
-**Fallbacks that crash before they fall back.** Some microVM runtimes panic during initialisation on hosts without nested virtualisation, before your fallback logic gets a chance to run. Probe each runtime in isolation, and never let a runtime that failed its probe go ahead of one that passed.
+Starting untrusted code is well documented. Stopping it is where the surprises are.
 
-**The privileged broker.** Depending on the runtime and the host's AppArmor setup, the broker may need to run privileged *and* hold the Docker socket. Say so plainly: the broker is a high-trust component. The isolation boundary is the guest — the microVM or gVisor — not the broker. The broker's job is to be small and to refuse things.
+A script that prints forever can block the container daemon, which is stuck writing output that nobody is reading, and your kill request then waits in line behind it. Close the output stream first and then kill.
 
-**A write that returns 200, then a read that returns 404.** This is the one I'd test for specifically. Suppose idle snapshots are made by running `tar` inside the guest and writing the archive into the workspace directory itself. Tar notices the file changing under it and exits with status 1 ("file changed as we read it"). If the pool swallows that exit code, it saves a stale copy and acknowledges the import anyway. The user uploads a file, gets a success, and can't open it.
+A fork bomb can wipe out everything inside a guest and leave the daemon still reporting it as running. Don't take its word for it. Ask the guest to do something trivial and see if it answers.
 
-The fixes generalise: write archives somewhere outside the tree being archived; treat a non-zero `tar` exit as the failure it is; acknowledge an import only after reading back its size and hash; and make reads take the same lock as writes. While you're there, copy deliverables explicitly rather than trusting a best-effort snapshot to include them. If a restore fails, keep the old workspace and say so, rather than quietly giving the user an empty one.
-
-## Evidence for computed numbers
-
-One more idea I like. If the sandbox exposes trusted helper functions — a fee calculator, a position-sizing formula — have each call append a line to a log inside the workspace: function, version, a hash of the input, a hash of the output, and status. If the run is killed before the log is finalised, report the log as incomplete rather than pretending it's whole.
-
-That gives you evidence of *which* calculation produced a number. It isn't authorization and it isn't a tamper-proof attestation, and it's worth saying both in the design doc. Being precise about what a mechanism doesn't prove is a lot of what sandbox work turns out to be. The same theme comes up with [browser agents](/blog/browser-agents-identity-infrastructure/), where the thing being protected is an identity rather than a filesystem.
+You won't find either of these with a mocked container. Write five hostile programs: one that prints forever, one that forks, one that eats memory, one that sleeps for an hour and one that fills the disk. Run them against the real runtime in CI. Nearly everything your sandbox ever runs will be a harmless `groupby`, and those five files are for the one that isn't.

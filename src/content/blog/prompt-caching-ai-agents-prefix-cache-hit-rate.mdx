@@ -1,7 +1,7 @@
 ---
-title: Prompt Caching for Agents — The Prefix Is an API You Have to Keep Stable
-description: Why an innocent-looking sort can halve your cache hits, where dynamic context should go instead, how to measure prefix stability per call, and why "missing" usage data must never count as zero.
-pubDate: '2026-10-27'
+title: How one sort() can ruin your prompt cache
+description: Prompt caching rewards you for repeating yourself exactly. A tidy line of code is enough to break that, and the average hit rate won’t tell you.
+pubDate: '2026-10-07'
 tags:
 - ai-agents
 - llm
@@ -11,87 +11,76 @@ tags:
 author: Shaun Furtado
 draft: false
 canonicalURL: https://shaunfurtado.is-a.dev/blog/prompt-caching-ai-agents-prefix-cache-hit-rate/
-seoTitle: 'Prompt Caching for AI Agents: Stable Prefixes and Honest Measurement'
+seoTitle: 'Prompt caching for AI agents: keep the prefix stable'
 series: Systems in Practice
 articleId: 8
 ---
-import ArticleDiagram from '/src/components/ArticleDiagram.astro';
+import CachePrefix from '/src/components/figures/CachePrefix.astro';
 
-A single agent turn can involve a dozen model calls, and every one of them resends the system prompt and the tool definitions. With a large tool catalogue, that's tens of kilobytes per call before the user's question even appears. Provider-side prompt caching — reusing the computed prefix of a request that matches a recent one — is what makes that affordable.
-
-The thing that took me a while to absorb is that the cache doesn't care about your intent. It cares about bytes. The prefix of your request is effectively an API between you and the provider, and very ordinary code can break it without anyone noticing.
-
-## A bug that's easy to write
-
-Here's one. Somewhere between your agent and the provider sits a layer that logs requests — for debugging, cost tracking, audit. Someone wants the logs to be deterministic and easy to diff, so they normalise the tool list:
+Somewhere in a lot of agent code there's a line like this:
 
 ```python
-body["tools"] = sorted(body["tools"], key=lambda t: t["function"]["name"])
+tools.sort(key=lambda tool: tool["name"])
 ```
 
-With a fixed set of tools, this is harmless. Every request has the same sorted list.
+It's a considerate thing to write. Tools arrive from several places in no particular order, and sorting them makes requests identical from one run to the next. For prompt caching, identical is exactly what you want.
 
-Now add on-demand tool loading. The agent starts with a core set and loads more as the task needs them. You did the cache-friendly thing and *appended* new tools to the end, so the prefix up to the old last tool stays identical. Except the logging layer re-sorts. A newly loaded tool whose name starts with "a" jumps to the front, shifts every tool after it, and the cached prefix now ends right after the system prompt. It happens on every call after every load.
+Then an agent picks up a new tool in the middle of a conversation, the sort slides it into its proper alphabetical place, and the next request costs several times what the last one did.
 
-The symptom is subtle. Nothing errors. Costs go up and latency gets a bit worse. If you also shrank the initial tool list to save tokens, your dashboard can show the optimisation making things *worse* — cache coverage dropping by half or more — and it's tempting to conclude that dynamic tool loading just doesn't pay.
+## What the discount is for
 
-The fix is to delete the sort, and leave a comment where it was explaining why. Ordering should be decided in one place — whatever assembles the tool list — and that place should guarantee a deterministic, append-only order. Every layer after it should treat the list as opaque.
+An agent sends the model the same text again and again. Every step repeats the instructions, the tools and the conversation so far, with a little more on the end. Providers noticed, and they'll reuse the work they did on the last request if the new one starts the same way.
 
-## Where dynamic context goes
+The savings are large. [Anthropic's pricing](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) charges a tenth of the normal input price for cached text on most models, and a quarter extra for writing it the first time. [OpenAI](https://platform.openai.com/docs/guides/prompt-caching) applies a discount automatically once a prompt passes 1,024 tokens.
 
-The general rule: anything that changes between calls goes *after* anything that doesn't.
+The rule behind it is strict. It's the *start* that has to match. The provider compares from the first token and stops at the first difference, and everything after that is new, even if it's word for word what you sent a second ago.
 
-- **System prompt:** frozen. No timestamps, no user names, no "current state".
-- **Tool definitions:** stable order, appended to and never reshuffled.
-- **Conversation history:** grows at the end. Rewriting old turns breaks the prefix from that point.
-- **Dynamic context** — the current time, a snapshot of the user's data, loaded procedures, a status line: appended as trailing messages, last.
+Tools usually come first of all.
 
-The classic cache breaker is a clock in the system prompt. "Today is Tuesday, 14:32" changes every minute, and with it the first few hundred bytes of every request. Put the time in a trailing message instead. Same information, and the prefix survives.
+<CachePrefix />
 
-A cheap safeguard is a lint that runs before every call: scan the system prompt for markers that should never be there — "Today is", a serialised workspace state, an id of the currently selected item — and record a warning if one shows up. It catches the regression where someone helpfully adds context to the wrong place.
+Appending the new tool is better than sorting it in, and it's less of a fix than it sounds. The old tool definitions still match, but the system prompt and the whole conversation come after them, so you pay full price for those once more. The way to lose nothing is to put the new definition in the conversation itself, at the end. Some providers support this directly now. Anthropic's [tool search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool) works that way.
 
-## One deliberate break
+If yours doesn't, decide on the tools at the start of the conversation and then leave them alone. Order them however you like, once.
 
-Compacting a long conversation — replacing older turns with a summary — changes the history prefix by design. That's fine, as long as it happens rarely. Store the summary and reuse it across calls until the conversation grows past the threshold again. Regenerating it on every call would make it a moving prefix, and you'd lose the cache on exactly the long conversations where it helps most. [The compaction post](/blog/agent-context-compaction-checkpoints/) covers the rest.
+## Other things that creep into the front
 
-<ArticleDiagram stem="08-prompt-caching-ai-agents-prefix-cache-hit-rate" alt="Fig. 1 — The frozen system prompt and append-only tool list form the cacheable prefix. History grows at the end and dynamic context is appended last. A wire layer hashes each component, and usage is recorded as cached, uncached, or unreported." />
+- **The date and time.** One line at the top reading "It is now 14:32:07" makes every request unique. Put it at the end, or round it to the day.
+- **The user's name,** or their plan, or their settings. Harmless inside one conversation. Across users, it means nobody shares the expensive part.
+- **Dictionaries.** If your JSON keys come out in a different order, that's a different prompt.
+- **Descriptions that learn.** It's clever to have a tool's description include an example of its latest output. It's also a clock in disguise, since it changes whenever the data does.
+- **Your logging.** A wrapper that records requests might reorder or reformat them on the way through. Check what leaves the building.
 
-## Measure what you offered the provider
+A good layout puts things in order of how rarely they change: tools, instructions, facts about the user, conversation, and anything that's true only right now.
 
-You can't fix cache regressions you can't see, and provider dashboards usually show a single aggregate. I'd add two kinds of per-call telemetry.
-
-**Component hashes.** For every request, record the byte size and a hash of each part: system messages, tools, history, each individual message, and parameters. For tools, record two hashes: one of the list in its actual order and one sorted. If the sorted hash matches the previous call but the ordered one doesn't, something reordered your tools. That pair would have caught the bug above on the first call. Hashing the raw request bytes at a few fixed lengths (say 256 bytes, 4 KB, 16 KB, 64 KB) also tells you roughly how far into the request two calls agree.
-
-**A per-run comparison.** Compare each call with the previous one in the same run:
+To see whether you've managed it, save two consecutive requests as text and find the point where they part company. Python has had a function for that for decades, although it was meant for file paths:
 
 ```python
-{
-    "system_changed": False,
-    "tools_changed": False,           # order-sensitive
-    "matching_leading_messages": 14,
-    "history_rewritten": False,
-    "history_shortened": False,
-}
+import os.path
+
+shared = len(os.path.commonprefix([previous, current]))
 ```
 
-Be clear about what this is. It tells you whether you *offered* the provider a stable prefix. Whether the provider *used* it is a separate fact, read from the usage data it returns. Routing matters too: with some providers, sending a stable cache key or session hint makes it more likely that requests with the same prefix land where the cache already is. Treat that as a hint, never a guarantee, and judge it by observed usage.
+If `shared` is much shorter than `previous`, print the next hundred characters. The culprit is usually sitting right there.
 
-## Missing data isn't zero
+## The average lies
 
-Providers report cached tokens under different names — `cached_tokens` inside prompt token details on OpenAI-style APIs, separate cache read and write fields on Anthropic's — and sometimes not at all: a stream that ended early, a proxy that dropped the usage block. Normalise the field names into one record, and keep a separate flag for *whether cache data was reported*.
+Say your dashboard shows a 70 percent cache hit rate. Is that good?
 
-A call with no cache data is unreported. It isn't a 0% hit and it isn't a 100% hit. If you fold those calls in either way, your headline number moves for reasons that have nothing to do with caching.
+It's a blend of two different things. The first call of a conversation can only match what other conversations share with it, so it might manage a quarter. Every call after that has its own history to match and ought to be above 80 percent. If your conversations get longer, the average goes up and nothing has improved. If somebody breaks the first call completely, it barely moves.
 
-## Be careful with savings numbers
+Track the two separately. And be careful with calls where the provider didn't report cached tokens at all. That's a blank. If you count it as a zero, you'll go hunting for a problem you don't have.
 
-The tempting report is a single line: "caching saved X%". You can compute something like it — price the same observed tokens as if none had been cached, and compare with what you actually paid. That's a reasonable *discount* figure for one model and one price list. It isn't evidence that a particular code change reduced spending, because the workload changed too.
+## Smaller requests can cost more
 
-Per-session numbers also vary enormously. A one-question session never warms the cache. A long research session with a stable prefix lives in it. You can easily see sessions near 0% and near 95% in the same week, and an average describes neither. I'd report the distribution, and the share of calls with unreported usage, before any single percentage.
+In the [scheduling story](/blog/context-engineering-ai-agents-working-state/) from last week, fixing the context cut the total input by two thirds. The cost of answering went *up* by more than half.
 
-## When fewer tokens costs more
+Nothing had gone wrong. The old request was huge, and most of it was a stable prefix, billed at a fraction of the price. The new one was small and mostly fresh. You pay for what the provider hasn't seen before. The length of the request is a much weaker guide than you'd expect.
 
-Finally, a trade-off worth testing rather than assuming. Loading tools on demand does shrink each request. But the agent then spends calls discovering and loading tools, and each extra call resends the whole prefix. In a fair comparison on frozen inputs, deferred loading can come out *more* expensive in total input than attaching the full tool set for the task, even with smaller requests.
+I'd make that change again without hesitating, because the answer became right. But it does mean "we cut tokens by 67 percent" isn't a result. Look at uncached tokens per call, multiply by the number of calls, and see what it does to the bill.
 
-My default now: attach the full, stable tool set for the kind of task at hand, keep on-demand loading as an escape hatch, and let the cache do its job. It's less clever than the alternative. Whether it's cheaper is something you can measure, as long as you measure the whole task and not bytes per request.
+## Don't bend too far
 
-Both [OpenAI's](https://platform.openai.com/docs/guides/prompt-caching) and [Anthropic's](https://docs.anthropic.com/en/docs/build-with-claude/prompt-caching) caching docs are worth reading for the provider-specific rules on minimum prefix length and cache lifetime.
+Caching is a discount, and it shouldn't decide what your agent knows. If the model needs to hear that something changed, tell it, and put the news at the end where it's cheap. If the conversation really does need a different set of tools, pay for one cold request and move on.
+
+What I'd avoid is paying for a cold request on every step, for months, because of one considerate line near the top of a file.

@@ -1,0 +1,92 @@
+---
+import Figure from '../Figure.astro';
+---
+
+<Figure
+  caption="The question was about the schedule. A blind cut keeps the first few thousand characters, and the schedule was last."
+  alt="Two versions of one saved record. On the left, a parsed tree, compiled output and a generated description fill the space before a cut line, and the errors, approval and schedule fall below it. On the right, a chosen version keeps the schedule, approval, errors and method, and says what was left out."
+>
+  <div class="sheets">
+    <div class="sheet">
+      <b>Cut at a character count</b>
+      <span class="part" style="height:82px">Parsed tree</span>
+      <span class="part" style="height:66px">Compiled output</span>
+      <span class="part" style="height:40px">Generated description</span>
+      <span class="cut mono">cut here</span>
+      <span class="part lost">Errors</span>
+      <span class="part lost">Approval</span>
+      <span class="part lost need">Schedule</span>
+    </div>
+    <div class="sheet">
+      <b>Cut by something that knows the record</b>
+      <span class="part need solid">Schedule</span>
+      <span class="part">Approval</span>
+      <span class="part">Errors</span>
+      <span class="part" style="height:66px">What it does, in short</span>
+      <span class="cut mono plain">3 sections left out. Ask for record 88 to see them.</span>
+    </div>
+  </div>
+</Figure>
+
+<style>
+  .sheets {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1.6em;
+  }
+  .sheet {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  b {
+    color: var(--ink);
+    font-weight: 600;
+    margin-bottom: 0.45em;
+  }
+  .part {
+    display: flex;
+    align-items: center;
+    height: 30px;
+    padding: 0 0.85em;
+    border-radius: 5px;
+    background: var(--hover);
+    border: 1px solid var(--edge);
+    color: var(--copy);
+    font-size: 0.94em;
+  }
+  .lost {
+    opacity: 0.5;
+    background: transparent;
+    border-style: dashed;
+  }
+  .need {
+    border-color: var(--accent);
+    color: var(--accent);
+    opacity: 1;
+    font-weight: 600;
+  }
+  .need.solid {
+    background: var(--accent);
+    color: var(--void);
+  }
+  .cut {
+    display: flex;
+    align-items: center;
+    gap: 0.7em;
+    margin: 0.35em 0;
+  }
+  .cut:not(.plain) {
+    color: var(--accent);
+  }
+  .cut:not(.plain)::after {
+    content: '';
+    flex: 1;
+    border-top: 1.5px dashed var(--accent);
+  }
+  @media (max-width: 560px) {
+    .sheets {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

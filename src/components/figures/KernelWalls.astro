@@ -1,0 +1,107 @@
+---
+import Figure from '../Figure.astro';
+---
+
+<Figure
+  caption="The colored band shows how directly the agent’s code can reach the kernel that runs everything else on the machine."
+  alt="Three stacks standing on one shared host kernel. In a container, the agent's code reaches the host kernel directly. With gVisor, a second kernel absorbs most of that contact. In a microVM, the code has its own Linux kernel and a hypervisor below it, leaving a hairline of contact."
+>
+  <div class="stacks">
+    <div class="stack-col">
+      <b>Container</b>
+      <span class="code">Agent’s code</span>
+      <span class="band" style="width:56px;height:136px"></span>
+    </div>
+    <div class="stack-col">
+      <b>gVisor</b>
+      <span class="code">Agent’s code</span>
+      <span class="band" style="width:56px;height:26px"></span>
+      <span class="layer" style="height:52px">A second kernel, in user space</span>
+      <span class="band" style="width:15px;height:58px"></span>
+    </div>
+    <div class="stack-col">
+      <b>MicroVM</b>
+      <span class="code">Agent’s code</span>
+      <span class="band" style="width:56px;height:26px"></span>
+      <span class="layer" style="height:44px">Its own Linux kernel</span>
+      <span class="band" style="width:10px;height:14px"></span>
+      <span class="layer" style="height:34px">Hypervisor</span>
+      <span class="band" style="width:4px;height:18px"></span>
+    </div>
+  </div>
+  <div class="host">
+    <b>The host’s kernel</b>
+    <span>Your files, your keys, every other service</span>
+  </div>
+</Figure>
+
+<style>
+  .stacks {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 1em;
+  }
+  .stack-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+  b {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .stack-col b {
+    margin-bottom: 0.75em;
+  }
+  .code,
+  .layer {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    max-width: 13em;
+    padding: 0.2em 0.5em;
+    border-radius: 0.5em;
+    line-height: 1.25;
+    font-size: 0.92em;
+  }
+  .code {
+    height: 42px;
+    border: 1px solid var(--accent);
+    color: var(--ink);
+    background: var(--void);
+  }
+  .layer {
+    background: var(--hover);
+    border: 1px solid var(--edge);
+    color: var(--copy);
+  }
+  .band {
+    display: block;
+    background: linear-gradient(
+      color-mix(in srgb, var(--accent) 70%, transparent),
+      color-mix(in srgb, var(--accent) 34%, transparent)
+    );
+  }
+  .host {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.1em 1em;
+    padding: 0.85em 1em;
+    border-radius: 0.5em;
+    background: var(--void);
+    border: 1px solid var(--muted);
+    text-align: center;
+  }
+  @media (max-width: 560px) {
+    .stacks {
+      gap: 0.5em;
+    }
+    .code,
+    .layer {
+      font-size: 0.78rem;
+      padding-inline: 0.25em;
+    }
+  }
+</style>

@@ -1,0 +1,76 @@
+---
+import Figure from '../Figure.astro';
+const turns = 36;
+const recent = 27;
+const asked = [1, 5, 9, 12, 17, 21, 25, 29, 33];
+const wanted = 9;
+const cells = Array.from({ length: turns }, (_, i) => i + 1);
+---
+
+<Figure
+  caption="A week of conversation, oldest on the left. The model works from the top two rows. The bottom row is where it goes to look things up."
+  alt="Three rows covering 36 turns. The first keeps the person's own messages whole. The second replaces the older turns with one summary and keeps the last nine in full. The third is the complete log, with one old turn highlighted as the one the question is about."
+>
+  <div class="rows">
+    <p class="mono">What you asked for, word for word</p>
+    <div class="grid">
+      {cells.map((n) => <span class={asked.includes(n) ? 'full' : 'gap'} />)}
+    </div>
+    <p class="mono">Everything else the model sees</p>
+    <div class="grid">
+      <span class="summary" style={`grid-column:1 / ${recent + 1}`}>
+        a summary
+      </span>
+      {cells.slice(recent).map(() => <span class="full" />)}
+    </div>
+    <p class="mono">The log, which nothing is ever removed from</p>
+    <div class="grid">
+      {cells.map((n) => <span class={n === wanted ? 'wanted' : 'stored'} />)}
+    </div>
+    <p class="answer" style={`padding-left:${((wanted - 1) / turns) * 100}%`}>
+      <span class="hot">↑</span> “the second one”
+    </p>
+  </div>
+</Figure>
+
+<style>
+  .rows p.mono {
+    margin: 1.15em 0 0.45em;
+  }
+  .rows p.mono:first-child {
+    margin-top: 0;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(36, 1fr);
+    gap: 2px;
+  }
+  .grid span {
+    height: 30px;
+    border-radius: 2px;
+  }
+  .full {
+    background: var(--ink);
+  }
+  .gap {
+    background: var(--void);
+  }
+  .stored {
+    background: color-mix(in srgb, var(--muted) 45%, transparent);
+  }
+  .wanted {
+    background: var(--accent);
+  }
+  .grid .summary {
+    display: grid;
+    place-items: center;
+    border: 1px dashed var(--muted);
+    border-radius: 4px;
+    font-size: 0.88em;
+    color: var(--copy);
+  }
+  .answer {
+    margin-top: 0.4em;
+    color: var(--ink);
+  }
+</style>

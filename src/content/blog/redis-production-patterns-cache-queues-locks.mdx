@@ -1,7 +1,7 @@
 ---
-title: One Redis, Too Many Jobs — Split It by What You Can Afford to Lose
-description: Caches, queues, streams, leases, and wake-up hints have opposite failure contracts. Separate instances by eviction policy, refuse stale writes in Lua, fence stream consumers, and keep SQL as the source of truth.
-pubDate: '2026-11-10'
+title: What happens if Redis forgets this?
+description: One question to ask about every key you put in Redis, and how the answer decides which instance it lives on, how you write it and how you read it back.
+pubDate: '2026-09-22'
 tags:
 - redis
 - distributed-systems
@@ -11,109 +11,78 @@ tags:
 author: Shaun Furtado
 draft: false
 canonicalURL: https://shaunfurtado.is-a.dev/blog/redis-production-patterns-cache-queues-locks/
-seoTitle: 'Redis in Production: Eviction Policies, Monotonic Writes, Streams, and Leases'
+seoTitle: 'Redis in production: caches, queues, locks and streams'
 series: Systems in Practice
 articleId: 6
 ---
-import ArticleDiagram from '/src/components/ArticleDiagram.astro';
+import DoorbellGap from '/src/components/figures/DoorbellGap.astro';
 
-Redis tends to accumulate responsibilities. It starts as a cache. Then it's the job queue, because it's already there. Then live price streams, a few distributed locks, a write-behind buffer, and wake-up signals for server-sent events. Each addition is reasonable on its own. Together they end up sharing one `maxmemory-policy` and one persistence setting, and that single configuration is wrong for at least half of them.
+Most applications meet Redis as a cache. Then somebody adds a job queue, since it's already there. Then a lock, a rate limiter, a stream of events for the front end. A year later a single instance is holding six kinds of data with one memory limit between them, and nobody remembers deciding that.
 
-The question I find most useful for any key pattern in Redis is: *what happens if this data disappears right now?* The answers vary a lot, and they should drive the configuration.
+It works well until the memory fills up. At that point Redis does whatever its eviction policy says, to everything it holds. If the policy is to evict, it might throw away part of your job queue to make room for a cached web page. If the policy is to refuse, new writes start failing, and your users can't start a job because the cache is full of web pages.
 
-## Two instances with opposite rules
+There's a question I ask about each key now, and it settles most of the design: what happens if Redis forgets this?
 
-Look at a typical mixed workload through that question:
+| What you stored | If it vanishes |
+| --- | --- |
+| A cached page | One slow request |
+| A nudge that says "something changed" | A screen updates late |
+| The latest reading from a sensor | A gap until the next reading |
+| A queued job | Work nobody does |
+| A lock | Two owners |
 
-| Pattern | If it vanishes |
-|---|---|
-| Search-result cache | Slower requests, nothing else |
-| Latest-price cache | Recomputed from the next tick |
-| Job queue entries | Work silently never runs |
-| Stream consumer checkpoints | Events reprocessed or skipped |
-| Leases | Two processes think they own something |
+## Two instances
 
-The first two can be evicted at any time. The last three must never be evicted, and should survive a restart. You can't have both under one `maxmemory-policy`. With `allkeys-lfu`, Redis will cheerfully evict a queued job to make room for a cached search. With `noeviction`, a cache that grows past its budget starts failing writes to your queue.
+The first few rows want a Redis that evicts happily. The last two want one that never evicts, writes to disk, and complains when it's nearly full. The eviction policy belongs to the whole instance, so you can't have both in one. [Redis's own documentation](https://redis.io/docs/latest/develop/reference/eviction/) suggests running two. They're small. Run two.
 
-So split them. One instance for disposable data: `allkeys-lfu`, no persistence, a modest memory cap. Another for things that matter: `noeviction`, AOF with `appendfsync everysec`, and an alert when it's close to full, because for this instance "full" means "refusing work". Running two small Redis processes costs almost nothing compared to debugging why a job evaporated.
+There's one exception to sorting keys by how much you'd miss them. A script or transaction can only touch keys on its own instance. If a disposable value is always updated together with an important one, keep them together and let the disposable one live somewhere better than it deserves.
 
-## Cache keys are part of your permission model
+On the instance that refuses, set an alert at around 70 percent of memory. With `noeviction`, the first symptom of a full Redis is that everything depending on it stops at the same moment.
 
-If cached data was fetched with a particular user's credentials or entitlements, the key needs to say whose it is. A price fetched through one user's market-data subscription shouldn't become a cache hit for another user who doesn't have that subscription.
+## Yesterday's news
 
-A key shape I like:
+Two workers read a sensor and write the latest value to Redis. The first gets a reading, stalls for a second, and writes it after the second worker has already written a newer one. Now "latest" is wrong, and it stays wrong until somebody notices.
 
-```text
-app:price:v2:{deployment}:{user}:{account}:{source}:{exchange}:{symbol}
-```
-
-Each segment does a job. The version lets you change the value format without a migration. The deployment fingerprint stops two environments that accidentally share a Redis from reading each other's data. User and account scope the entitlement. URL-quote every segment, so a strange symbol can't break out of its scope during a `SCAN`. And keep credentials out of both the key and the value — it's surprisingly easy to cache a whole upstream response that happens to contain a token.
-
-## Refuse older observations
-
-Prices arrive from several places — a streaming feed, a polling fallback, a batch fetch triggered by a scheduled job — and not in order. A plain `SET` lets a slow poller overwrite a newer tick with an older one, and nobody notices until an alert fires on a price that was already stale.
-
-Make the write conditional on time, and make it atomic with a small Lua script:
+This is a case where a few lines of Lua earn their place, because Redis runs the whole script without letting anything in between:
 
 ```lua
--- KEYS: value, clock, pending, dirty    ARGV: payload, ts
-local last = tonumber(redis.call("GET", KEYS[2]) or "0")
-if last > tonumber(ARGV[2]) then return 0 end
-redis.call("SET", KEYS[1], ARGV[1], "EX", 30)
-redis.call("SET", KEYS[2], ARGV[2], "EX", 604800)
-redis.call("SET", KEYS[3], ARGV[1], "EX", 604800)
-redis.call("ZADD", KEYS[4], ARGV[2], KEYS[3])
+local seen = redis.call('HGET', KEYS[1], 'at')
+if seen and tonumber(seen) >= tonumber(ARGV[1]) then
+  return 0
+end
+redis.call('HSET', KEYS[1], 'at', ARGV[1], 'value', ARGV[2])
 return 1
 ```
 
-The last two lines turn the cache into a write-behind buffer as well: a pending copy plus a sorted "dirty" set that a separate process drains into SQL. When that process acknowledges a flush, it should delete the pending copy only if its bytes haven't changed since it read them — another short Lua script. Otherwise a flush can erase an update that landed while it was writing.
+The time has to come from the source of the reading. If each worker stamps its own arrival time, the late one gets a newer stamp and wins again.
 
-Also reject values that aren't observations. A zero or missing price is an error from upstream, not a market event, and caching it is how you get "price fell to 0" alerts.
+## The doorbell
 
-On the client side, I'd make cache reads impatient: sub-second connect and socket timeouts, no retries, and a short local circuit breaker after a failure. If Redis is struggling, fall through to the source of truth. Retrying a cache read only adds load to the thing that's already behind.
+Say you want a screen to update as soon as something changes in the database. Polling is slow and wasteful, so you put an event on a Redis stream whenever a row changes, and the screen listens.
 
-## One consumer, a fenced checkpoint
+Treat that event as a doorbell. It says "go and look". The database holds what actually happened, so if Redis loses the event, the worst outcome is that the screen finds out later.
 
-For an ordered computation over a stream — say, evaluating alert rules tick by tick, where "crossed above" depends on the previous value — I usually prefer one owner over consumer groups. Consumer groups spread entries across consumers, which is great for independent jobs and awkward when every entry depends on the one before.
+There's still a gap to fall into. The obvious order is to load the page from the database and then start listening for changes.
 
-The single-owner version looks like this. One process holds a lease (`SET key token NX PX 15000`). It reads with plain `XREAD`. Its progress is a checkpoint key per stream, written by a Lua script that refuses unless the caller still holds the lease *and* the new offset is ahead of the old one. Any state it keeps — rolling windows, previous values — is namespaced by its lease token, so a paused process that wakes up after losing its lease can't corrupt its successor's state.
+<DoorbellGap />
 
-Then handle the gap. Streams are usually capped with `MAXLEN ~ N`. If the oldest entry still in the stream is newer than your checkpoint, entries were trimmed before you read them. Don't pretend otherwise: start a new epoch and reset any computation that depended on continuity. A "crossed above" across a gap you can't see is a guess.
+Anything that changes between the two steps is never seen. The fix costs one extra call: ask the stream for its latest ID, then read the database, then listen from that ID. You might process an event for something you've already read, which is harmless when all it says is "go and look".
 
-<ArticleDiagram stem="06-redis-production-patterns-cache-queues-locks" alt="Fig. 1 — Disposable data goes in an evicting instance. Prices, streams, and the write-behind buffer go in a durable one. A single lease-holding consumer and a flusher write the results to SQL." />
+This works with a stream because it keeps its recent history. Redis pub/sub doesn't. If you aren't connected when a message goes out, it's as if nobody ever sent it.
 
-## Leases are an optimisation
+## Locks, briefly
 
-Every lease should be `SET NX` with a random token, renewed and released only through compare-and-set scripts:
+A lock in Redis is a key with an expiry, set only if it doesn't exist, holding a random value so that you delete only your own. All of that is well covered elsewhere. What gets less attention is that the lock can expire while you still believe you hold it, so whatever you're protecting needs [its own way to refuse a late write](/blog/architecting-deterministic-infrastructure/).
 
-```lua
-if redis.call("GET", KEYS[1]) == ARGV[1] then
-  return redis.call("PEXPIRE", KEYS[1], ARGV[2])
-end
-return 0
-```
+Here's a stranger one. A worker uses `WATCH` on its lock key, so that its transaction fails if anybody takes the lock away. Meanwhile, a background thread in the same worker renews the lock. Renewing changes the key. The transaction fails, and the worker concludes that it has lost a lock it's holding perfectly well.
 
-The tempting Python version — `GET`, compare, then `EXPIRE` — has a gap. If your lease expires between the two calls and someone else acquires it, your `EXPIRE` extends *their* lease. Renewal should never re-acquire a lease you've lost, either.
+You can retry that safely, because Redis has told you the transaction didn't run. You can't treat a dropped connection the same way, since there you don't know. Some client libraries raise very similar errors for the two, so check which one you've caught.
 
-Even done right, a Redis lease isn't a lock you should bet correctness on. A process can pause for longer than its TTL — a GC pause, a VM hiccup — and wake up still believing it owns something. Martin Kleppmann's [note on distributed locking](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html) covers why. So where correctness matters, let the database fence: an epoch or version column checked in the same `UPDATE` that does the work. The Redis lease then just decides who *bothers* to try, which saves wasted effort without carrying any guarantee.
+## Small print that costs an afternoon each
 
-One small, very real bug: if the code between acquiring a lease and the `try` that releases it can raise — a missing configuration check, say — the lease stays held until its TTL. With a long TTL and a periodic job, that looks like a job that silently stopped. Acquire as the last step before the guarded block.
+- **`MAXLEN` counts entries.** A stream capped at 2,000 entries is small if each is 50 bytes and enormous if each holds a whole document.
+- **Timeouts need to agree.** If you block for one second waiting for new entries and your socket timeout is half a second, every quiet moment looks like a broken connection.
+- **Waiting takes up a thread.** Thirty-two workers blocking for a second each in a shared thread pool can hold up something unrelated for a full second. Use the async client for anything that mostly waits.
+- **Buffering writes doesn't remove them.** If you collect updates in Redis and copy them to SQL every thirty seconds, one busy row still gets rewritten 2,880 times a day. Ask how often anybody reads it.
 
-## Streams as hints, SQL as truth
-
-For server-sent events on top of a database-backed event log, I like using Redis Streams as a doorbell rather than a mailbox. The event goes into SQL. Redis gets a tiny `XADD` with just the sequence number — enough to wake up whoever is streaming that log to a browser.
-
-The reader then does this:
-
-1. Read the tail ID of the stream.
-2. Read new events from SQL.
-3. `XREAD BLOCK` from the tail ID you captured in step 1.
-4. When woken, go back to step 2.
-
-Capturing the tail *before* the database read closes the race: anything committed in between either shows up in that read or wakes the next `XREAD`. If the `XADD` fails, readers fall back to polling SQL on a timer, rate-limited per viewer. Cap connection lifetime so reconnects re-check authorisation. And let a terminal status in SQL end the stream, even if its wake-up hint was lost.
-
-Use an async client for this. Blocking `XREAD` calls run in a thread pool hold one thread each for the whole block timeout, and with a few dozen viewers that starves everything else using the pool.
-
-## The sentence test
-
-Before adding a new key pattern, try writing one sentence: "If this data disappears, then…". If the sentence ends with "we recompute it", it's a cache, so put it on the evicting instance. If it ends with "the database still has it", Redis is an accelerator, so design the fallback. If you can't finish the sentence, the data probably shouldn't live only in Redis.
+I still think Redis is one of the nicest pieces of software there is. Most of its trouble comes from us being so pleased with it that we never stop to ask what it's holding.

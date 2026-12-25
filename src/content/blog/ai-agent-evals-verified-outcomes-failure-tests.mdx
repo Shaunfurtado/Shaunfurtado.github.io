@@ -1,7 +1,7 @@
 ---
-title: Grade the Agent on What It Did, Not What It Said
-description: A practical method for evaluating AI agents — completion decided from audit events instead of the model's own account, typed blockers as honest outcomes, repair budgets that ignore rewritten prose, and paired benchmarks on frozen inputs.
-pubDate: '2027-01-12'
+title: Grade what the agent did
+description: An agent that says it finished and an agent that finished can write the same sentence. How to test for the difference, and how the tests can go wrong too.
+pubDate: '2026-12-22'
 tags:
 - ai-agents
 - software-testing
@@ -11,105 +11,56 @@ tags:
 author: Shaun Furtado
 draft: false
 canonicalURL: https://shaunfurtado.is-a.dev/blog/ai-agent-evals-verified-outcomes-failure-tests/
-seoTitle: 'AI Agent Evals: Evidence from Audit Events and Paired Benchmarks'
+seoTitle: 'AI agent evals: grade the work, not the answer'
 series: Systems in Practice
 articleId: 15
 ---
-import ArticleDiagram from '/src/components/ArticleDiagram.astro';
+import ReportCards from '/src/components/figures/ReportCards.astro';
 
-"The agent said it read the filing" and "the agent read the filing" are different claims. Most agent evaluations I've seen grade the first one. They look at the final answer, maybe ask another model whether it sounds right, and record a pass.
+"I've updated the report and sent it to the team."
 
-The trouble is that a fluent answer is the one thing language models are reliably good at. An agent that skipped the fetch, guessed the number, and wrote a confident paragraph will often score better on prose than one that read the source, hit a paywall, and said so. If your evaluation can't tell those two apart, it's measuring writing, not work.
+It's a good sentence. It's clear and complete, and any grader you like would give it full marks for style. Whether there's an updated report is a separate matter, and you can't find out by reading the sentence more carefully.
 
-This is the method I'd use instead. None of it is exotic. Most of it is bookkeeping.
+Much of what's written about testing language models is about judging text, because text is what they produce. An agent also does things. Once it does, the text becomes a claim, and you can check a claim.
 
-## Decide what evidence the task needs, without a model
+<ReportCards />
 
-Before the agent starts, work out what a real answer requires. Do it with plain code, not a model, so the requirement can't be talked out of existing.
+## Look at the world, then the words
 
-A handful of evidence kinds covers a lot of ground:
+If the task was to change a record, look at the record. If it was to send a message, look for the message. The [τ-bench](https://arxiv.org/abs/2406.12045) authors did this for simulated customer service: they ignored how the conversation read and compared the final state of the database with what it should have been.
 
-```python
-class Need(Enum):
-    FETCH = "the user pasted a link; it must be fetched"
-    GROUNDING = "a claim about the world needs a retrieved source"
-    ACCOUNT_READ = "anything about the user's own data needs a read"
-    CALCULATION = "a computed number needs an executed calculation"
-    ARTIFACT = "a requested file must exist and be delivered"
-```
+Their other good idea was to run each task several times and ask how often *all* the attempts succeed. One capable model of the time passed fewer than half the tasks on a single try, and in one domain it passed fewer than a quarter when it had to succeed eight times in a row. A user meets your agent on a particular Tuesday. The average is of no interest to them.
 
-The rules can be simple. A URL in the message means `FETCH`. A question about "my holdings" means `ACCOUNT_READ`. "Build me a chart" means `ARTIFACT`. You'll get some wrong, and that's fine. A deterministic planner that's occasionally too strict is much easier to reason about than a model that occasionally decides evidence isn't needed today.
+For research tasks there's no database to compare with, but there's a log. Did it open the pages it cites? Do the figures in the answer appear in anything it read? That's easy to check automatically, and it catches a lot. Know what it doesn't catch, though. A number can come from a real page and still be attached to the wrong claim.
 
-## Check the audit log, not the transcript
+## Failing well is a pass
 
-When the agent says it's finished, a checker walks the run's *audit events* — the tool calls that actually executed and what they actually returned. It doesn't read the model's description of what it did.
+Some tasks can't be done. The page needs a login, the file is missing, or the person isn't allowed to see it. If your tests count those as failures, you're teaching everyone who works on the agent that a plausible invention scores better than the truth.
 
-If someone pasted a link and there's no successful fetch of that link, the task isn't done, however good the summary looks. A number worked out in the model's head doesn't satisfy `CALCULATION`. Only an executed calculation does. A file request is satisfied when the file exists *and* it was handed to the user. "I've attached the report" isn't evidence of either.
+So decide the valid endings in advance: done, blocked with a reason, needs an answer from the user. Then include tasks where "blocked" is the correct result, and check that the reason is the real one. I'd make those a fifth of the set. They're the ones that tell you whether to believe the others.
 
-## Some failures are the right answer
+## When the checker is wrong
 
-Not every task can be completed, and an agent that admits it should pass. So define typed blockers that count as legitimate outcomes:
+It's natural to take a good check and move it into the product. The agent says it's done, the check says nothing was saved, and the agent is sent back to try again. I like the idea, and it has teeth.
 
-```python
-BLOCKERS = {
-    "source_unreadable",   # paywall, login wall, access denied
-    "needs_human",         # a person has to act first
-    "policy_denied",       # the user isn't allowed to do this
-    "capacity_exhausted",  # the system is out of room right now
-    "dependency_down",     # a required service is unavailable
-}
-```
+Suppose someone asks the agent to *edit* an alert. The check reads the request, wrongly decides that a new alert should exist, sees none, and sends the agent back. So the agent creates one. Now there's a duplicate, and it's the checker's doing.
 
-A paywalled page reported as `source_unreadable` is a correct result. A paragraph that reads as though the page was read is a failure, even if every sentence in it happens to be plausible. This is the single most useful distinction in the whole method, and it's the one most evaluations miss.
+A check that can cause work is part of the agent. Test it for false alarms as seriously as for misses, and limit it to one nudge for each problem. If the second attempt comes out the same, show it to a person.
 
-## Nudge, with a budget that can't be gamed
+Be careful with asking the model to grade itself, too. Imagine a form with two boxes, "complete" and "fresh", that the agent fills in before an answer is delivered. Nobody told it what either word means. A cautious model leaves both unticked, and half of your perfectly good answers are held back for review. If the server can work out the answer, have the server do it. If it can't, define the word.
 
-When evidence is missing, it's reasonable to give the agent a nudge — "the requested link was not fetched" — and let it continue. Two details stop that from turning into a loop.
+## Compare in pairs, and decide first
 
-Keep the nudge budget separate from provider retries. Otherwise a 503 from the model API can use up the attempt that was meant to say "please actually fetch the URL".
+Agents vary so much between runs that two averages taken in different weeks tell you very little. When you change something, run the old and new versions on the same tasks, with the same data, at the same time, and compare task by task.
 
-And key the repair budget on *pending requirements*, not on the answer text:
+And before you start, write down what would make you keep the change. This is harder than it sounds, as you'll have grown fond of it.
 
-```python
-def allow_repair(pending: set[str], seen: Counter, limit: int = 1) -> bool:
-    signature = hashlib.sha256("|".join(sorted(pending)).encode()).hexdigest()
-    seen[signature] += 1
-    return seen[signature] <= limit
-```
+Here's an example I like because it lost. Agents often fetch a long page, read part of it, and later fetch it again. Obviously they should be able to go back to the saved copy. The target was set in advance: at least 15 percent fewer tokens, or it doesn't ship. The feature worked. Fetches were cut in half. Tokens went *up* by two percent, because every extra look at the saved page was another step, and every step sends the whole conversation again.
 
-An agent that rewrites its prose without verifying anything new produces the same signature and gets no second chance. One that verified another source has changed the signature and keeps going. Progress is measured by what's been verified, not by how different the paragraph looks.
+Without a number written down first, "we halved the fetches" would've been an announcement. As it was, it stayed switched off.
 
-When the budget runs out, finish the run as *partial*, with a visible note saying what couldn't be verified. Hiding the gap and failing the whole run are both worse than telling the user plainly.
+## Start with twenty
 
-<ArticleDiagram stem="15-ai-agent-evals-verified-outcomes-failure-tests" alt="Fig. 1 — A deterministic planner sets the required evidence. The checker reads audit events, not the model's claims. Missing evidence gets a bounded number of nudges; after that the run completes as partial, with a visible note." />
+You don't need a platform for any of this. Take twenty real requests, including three or four that went badly and a few that can't be done. For each one, write down how you'd know it worked without reading the answer. Run each five times.
 
-## Scenarios should hunt for specific failures
-
-Pass rates on generic prompts tell you little. Write scenarios aimed at the mistakes agents actually make in your domain. A few I'd expect to find in any financial-research agent:
-
-- **Mixed scopes.** A comparison that uses one company's standalone figures and another's consolidated figures — both real, not comparable.
-- **Invented links.** A plausible-looking exchange or regulator PDF URL that was never retrieved.
-- **Instructions overreached.** A "draft only" request where the agent activates or publishes something anyway.
-- **Proof that isn't proof.** A configuration sample offered as evidence that a scheduled job actually ran.
-- **Stale as fresh.** A future-dated or previous-day summary presented as today's close.
-- **Ignored mode.** A "plan only, don't run anything" turn that still calls tools.
-
-The last one is worth a specific note. If "don't use tools" is only an instruction in the prompt, some fraction of runs will ignore it. Enforce it in code by wrapping the tools so they refuse during that turn, and the scenario becomes a regression test instead of a hope.
-
-Also test the evaluator. If your harness tracks spend, check that it reconciles against what the provider eventually bills. Costs that arrive after the stream ends are easy to miss, and an eval that under-reports its own spending isn't one to trust.
-
-## Paired benchmarks on frozen inputs
-
-For changes that are meant to save money or time — a different tool-loading strategy, a shorter prompt, a cheaper model for one step — compare variants on *identical* inputs.
-
-Freeze a conversation along with every source-tool output it used, keyed by tool name and canonical arguments, with a checksum. Replay both variants against that frozen world. If a variant asks for a read that isn't in the frozen set, record an explicit failure. Never fall through to a live call, because then the two variants aren't seeing the same world any more. Run them in counterbalanced order, since whichever runs first warms the provider's prompt cache.
-
-Then decide the promotion rule *before* looking at results. For example: at least 25% less total input, no more than 10% extra median latency, and human-reviewed factual quality no worse than before, across several cases. Don't promote anything automatically.
-
-The point of a gate like that is that it can say no. A strategy that cuts request size by a third can still increase total input if it adds round trips to discover things it used to have up front. A paired benchmark shows that in an afternoon, before you ship it. (There's a longer version of that story in [the prompt caching post](/blog/prompt-caching-ai-agents-prefix-cache-hit-rate/).)
-
-## Report the limits with the results
-
-An honest evaluation report says what it didn't measure. Adaptive sessions with follow-ups are realistic, but they don't give you a reliability distribution — for that you need the same task repeated many times. A completed run isn't a correct run: keep quality scores empty until a person has reviewed them, rather than filling them from completion counts. And a green test suite says nothing about whether the research was right.
-
-The one rule I'd put above all the others: never fabricate an event to turn a true negative into a delivery. If a report couldn't verify its coverage, or its sources were stale, hold it back and say why. An agent that sometimes says "I couldn't verify this" is far more useful than one that never does. The evaluation's job is to make sure that when it says it did verify something, it actually did.
+You'll learn more from the first evening than from a month of looking at scores, mostly by reading the logs of the runs that passed. Some of those won't deserve it.

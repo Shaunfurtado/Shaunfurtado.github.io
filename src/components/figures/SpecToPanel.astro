@@ -1,0 +1,109 @@
+---
+import Figure from '../Figure.astro';
+const bars = [
+  ['Mon', 46],
+  ['Tue', 62],
+  ['Wed', 38],
+  ['Thu', 84],
+  ['Fri', 71],
+] as const;
+---
+
+<Figure
+  caption="The model wrote five short lines. Your code drew the chart, fetched the numbers itself, and ignored the attempt at styling."
+  alt="On the left, a short panel description with a type, a title, a data source and a crossed-out style field marked as refused. On the right, the finished bar chart of late deliveries by weekday that the product rendered from it."
+>
+  <div class="pair">
+    <div class="spec">
+      <p class="mono">What the model writes</p>
+      <div class="code">
+        <span>panel: bar chart</span>
+        <span>title: Late deliveries this week</span>
+        <span>source: deliveries</span>
+        <span>filter: late, by weekday</span>
+        <span class="bad"><s>style: neon green</s></span>
+      </div>
+    </div>
+    <div>
+      <p class="mono">What the reader sees</p>
+      <div class="panel">
+        <b>Late deliveries this week</b>
+        <div class="bars">
+          {
+            bars.map(([day, height]) => (
+              <div>
+                <span style={`height:${height}px`} />
+                <small>{day}</small>
+              </div>
+            ))
+          }
+        </div>
+      </div>
+    </div>
+  </div>
+</Figure>
+
+<style>
+  .pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1.6em;
+  }
+  .code,
+  .panel {
+    margin-top: 0.6em;
+    height: 178px;
+    border-radius: 0.6em;
+    border: 1px solid var(--edge);
+    background: var(--void);
+    padding: 1em 1.1em;
+  }
+  .code {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.6em;
+    font: 400 0.86em/1.4 var(--font-mono);
+    letter-spacing: -0.03em;
+  }
+  .bad {
+    color: var(--accent);
+  }
+  .bad::after {
+    content: ' refused';
+  }
+  .panel {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .panel b {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .bars {
+    display: flex;
+    align-items: flex-end;
+    gap: 14px;
+  }
+  .bars div {
+    flex: 1;
+    text-align: center;
+  }
+  .bars span {
+    display: block;
+    max-width: 30px;
+    margin: 0 auto 0.3em;
+    border-radius: 4px 4px 0 0;
+    background: var(--ink);
+  }
+  .bars small {
+    color: var(--muted);
+    font-size: 0.82em;
+  }
+  @media (max-width: 560px) {
+    .pair {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

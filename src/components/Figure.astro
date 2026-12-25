@@ -1,0 +1,17 @@
+---
+// Shared frame for article figures. Static drawings pass `alt`, which describes
+// the whole drawing to screen readers. Interactive ones leave it out so their
+// controls and live text stay reachable.
+interface Props {
+  caption: string;
+  alt?: string;
+}
+const { caption, alt } = Astro.props;
+---
+
+<figure class="fig not-prose">
+  <div class="fig-stage" role={alt ? 'img' : undefined} aria-label={alt}>
+    <slot />
+  </div>
+  <figcaption>{caption}</figcaption>
+</figure>

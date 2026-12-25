@@ -1,7 +1,7 @@
 ---
-title: The Boring Machinery That Makes an AI Agent Trustworthy
-description: Run ownership, fenced leases, application-owned retries, and one rule above the rest — an uncertain outcome should become a visible receipt, never a silent retry.
-pubDate: '2026-10-27'
+title: What happens when an agent dies halfway through
+description: A forty-step agent run gets killed at step thirty-one. Who picks it up, how do they know what already happened, and what if nobody knows?
+pubDate: '2026-09-08'
 tags:
 - ai-agents
 - software-architecture
@@ -11,91 +11,60 @@ tags:
 author: Shaun Furtado
 draft: false
 canonicalURL: https://shaunfurtado.is-a.dev/blog/architecting-deterministic-infrastructure/
-seoTitle: 'Deterministic AI Agent Infrastructure: Ownership, Leases, and Receipts'
+seoTitle: 'Crash-safe AI agents: leases, fencing and lost replies'
 series: Systems in Practice
 articleId: 1
 ---
-import ArticleDiagram from '/src/components/ArticleDiagram.astro';
+import LeaseHandover from '/src/components/figures/LeaseHandover.astro';
 
-Most writing about AI agents is about the model: prompts, tools, reasoning. Very little is about the machinery underneath — who owns a run, what happens when the process executing it dies, and whether anything can be safely repeated afterwards. That machinery decides whether an agent is trustworthy far more than the prompt does.
+An agent has been working for eight minutes. It has read some documents, updated a record in the CRM, and is about to email the summary to a client. Then somebody ships a new version, the old process is told to stop, and it stops.
 
-I think about this mostly through one kind of system: a self-hosted agent platform that runs on the customer's own server. No shared cloud tenant, no managed queue, no platform team. The whole stack — API, workers, Redis, a code sandbox, a browser, and an agent that can use all of them — runs under Docker Compose on one machine. When something breaks at 2 a.m., the system has to explain itself, because nobody else will.
+Ordinary web requests survive this because nobody minds running them again. You refresh the page. But step 31 of 40 has thirty steps of history behind it, and some of those steps happened to other people. Start over and the client may get two emails. Give up and you've thrown away eight minutes and left a half-updated record behind. Carry on, and you need to know exactly where "on" is.
 
-That constraint makes the trade-offs unusually clear, so it's a good lens for the general problem.
+I find this part of agent design more interesting than prompts. It's old distributed systems work, with the twist that one of the participants improvises.
 
-## Keep infrastructure decisions away from the model
+## Assume the crash
 
-The first rule I'd write down: the model never decides whether a container should be restarted, waited on, or replaced.
+There's a 2003 paper called [Crash-Only Software](https://www.usenix.org/conference/hotos-ix/crash-only-software) by George Candea and Armando Fox. If a program has to survive being killed, they argue, then being killed might as well be the normal way to stop it. You write one recovery path and use it all the time, and so you find out whether it works.
 
-It sounds obvious until you give an agent tools like "run Python" and "open a browser". The tempting design is to let the agent see a failure and try again. Then a sandbox service that was briefly unreachable turns into three identical code runs, or a browser that was still starting gets a second one stacked on the same profile.
+It suits agents well. A long run will meet deploys, memory limits, provider outages and the occasional cable. So write down each step as it happens, in a database, before you act on it: the model asked for this tool, the tool started, the tool returned this. If the process dies, another one reads the record and continues. The model never notices. As far as it's concerned, it was always going to be called again with the history so far.
 
-Instead, each execution backend reports a small, uniform health record — available or not, which runtime, why — and recovery is plain code with fixed numbers. Something like: three attempts, a short jittered backoff, a readiness timeout, and a circuit breaker that opens after a few consecutive failures. When a backend is down, the tool fails closed and says so in words a person can act on. The agent gets "browser unavailable: no isolating runtime on this host", not a stack trace it will try to reason its way around.
+## Who's driving?
 
-## Draw the topology around trust
+Two processes must never continue the same run, so whoever picks it up takes a lease: "this run is mine for the next minute". It renews the lease every few seconds while it works. If it dies, the lease runs out and somebody else may take over.
 
-With Compose, profiles are a cheap way to make the default install small and opt into risk. The core profile has the API, the frontend, Redis, and a bootstrap step that generates secrets on first boot. Everything with a bigger blast radius — the code sandbox, the browser, the worker pools — is a separate profile someone has to turn on.
+The awkward case is a worker that didn't die. It froze. A virtual machine paused, or a garbage collector went for a long walk, and now it's back, ready to finish a sentence it started two minutes ago.
 
-Two details carry more weight than they look. Only the services that launch containers get the Docker socket; the API never does. And the browser's network is marked `internal: true`, so the only way a browser session reaches the internet is through an egress proxy.
+<LeaseHandover />
 
-<ArticleDiagram stem="01-architecting-deterministic-infrastructure" alt="Fig. 1 — Trusted services share a control network. Only the two launchers hold the Docker socket, and browser sessions can reach the internet only through the egress proxy." />
+Checking the clock before writing doesn't save you, since the freeze can land between the check and the write. What works is a number that goes up with every new owner and travels with every write. The database refuses anything carrying an old number. Martin Kleppmann [explained this in 2016](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html), and I've yet to see a better picture of the problem than the one in his post.
 
-For a single-customer deployment I'd pick this over Kubernetes without much hesitation. Kubernetes brings scheduling you don't need on one machine, and it moves failure modes somewhere the customer's IT team can't see them.
+One more detail that's easy to get backwards: a worker that can't renew should stop well before its lease runs out. If the lease lasts sixty seconds, give up at forty. The gap is there so that the old driver has let go of the wheel before the new one reaches for it.
 
-## Every run has exactly one owner
+## The reply that never came
 
-The primitive I keep coming back to is a small, immutable ownership record:
+Now the hard one. The agent calls the email service, the connection drops, and no answer arrives. Did it send?
 
-```python
-@dataclass(frozen=True)
-class Owner:
-    run_id: str
-    attempt: str
-    epoch: int
-    worker: str
-```
+There are three possibilities. It happened, it didn't, or you can't tell. Most code has room for two, and quietly files the third under "didn't", which is how clients end up with two emails.
 
-A worker that picks up a run holds a lease on it and renews it in the background — say every 5 seconds against a 20-second TTL. If renewal keeps failing past that grace period, the worker stops treating the run as its own. It doesn't try to win it back. An old worker must never adopt an attempt that a newer one has already claimed.
+Try to turn "can't tell" into an answer. Give every action an ID before you attempt it and send that ID along. Many APIs accept an idempotency key for this purpose. With others you can look: is there a message in the sent folder with this reference? Did the record change? Ask first, and only repeat the action once you know it didn't happen.
 
-Renewal has to be atomic, because the obvious version is subtly wrong:
+Sometimes there's nobody to ask. Then say so, on screen, to a person: "I tried to send this at 14:02 and never heard back. Check before sending it again." It's a slightly embarrassing message, and far better than a confident wrong one.
 
-```lua
--- KEYS[1] = lease key, ARGV[1] = my token, ARGV[2] = ttl in ms
-if redis.call("GET", KEYS[1]) == ARGV[1] then
-  return redis.call("PEXPIRE", KEYS[1], ARGV[2])
-end
-return 0
-```
+## Retries multiply
 
-With a `GET` followed by an `EXPIRE` from application code, there's a window where your lease expires, the next owner takes it, and your `EXPIRE` lands on *their* key. You've just extended someone else's ownership based on a stale read. Release has the same problem, so it's a compare-and-delete.
+Agents get wrapped in retries by accident. The model SDK retries on its own (OpenAI's Python client does it twice unless you tell it otherwise). Your tool wrapper retries, because it seemed prudent. The job queue retries the whole thing. Three attempts at each of three levels is twenty-seven attempts, and you're paying for the model on every one.
 
-When a supervisor actually observes a worker process exit, it should expire that worker's leases immediately rather than make the next worker wait out the TTL. The important word is *observes*. Missing metadata isn't death. A Redis restart can make every healthy worker look dead for a few seconds, and treating that as proof is how you get two owners.
+Pick a single layer to own retries and turn the others off. I'd choose the one that can read the run's history, since it's the only one that knows whether an action is safe to repeat.
 
-## Own your retries
+## Keep the receipts, but watch what they cost
 
-I'd call the model provider's SDK with its built-in retries switched off and do retries in the application.
+If all of this is in the database, you also have a record of everything the agent did, which people will want for reasons that have nothing to do with crashes. A common next step is to make the record tamper-evident by giving each entry a hash of the one before it.
 
-Here's why. Provider SDKs honour `Retry-After`, which is correct from their point of view. But a quota error can come back with a `Retry-After` measured in hours. If that happens inside a job with a ten-minute timeout, the run sits silently until the job is killed, and the user sees a spinner and then a generic error.
+It's a neat trick with a hidden queue in it. Every new entry has to wait for the previous one, so all your runs line up behind a single row. In one benchmark, moving the hashing to a background process took the system from about 30 entries a second to nearly 280. The price is a short window in which a fresh entry could be deleted without leaving a gap in the chain. I think that's usually a good trade. It's worth writing down that you made it.
 
-An application-level policy can classify the failure first — transient network error, rate limit, exhausted quota, unknown tool, repeated identical tool call, a tool result without a matching call — and treat each class differently. Rate limits get backoff with a cap on any server-requested delay. Exhausted quota isn't retried at all; it becomes a clear message. An idle stream gets a hard limit rather than waiting forever for the next token.
+## Kill it on purpose
 
-## Turn uncertainty into a receipt
+Recovery code has a habit of being wrong in ways that only show up during recovery. A metrics hook on the rollback path throws because the connection is gone, and now the rollback has failed too. Or you fix a bug that had stranded a batch of old runs, and they all wake up and send last month's emails. (Before you ship a fix that unblocks a queue, go and look at what's in the queue.)
 
-This is the idea I'd keep if I had to throw away everything else.
-
-When a worker dies, some operations are in a state nobody can resolve from the inside. A model call was sent but no usage came back. A browser was asked to start and the client got an HTTP 499, but the container may well be running. In each case the tempting move is to retry, and in each case a retry can double the effect.
-
-So don't. Record an interrupted call as a visible "outcome unknown" entry in the run's history. Carry the *accepted* results — and the exact identities of resources and calls — across the crash in a small recovery ledger, so the next attempt continues from facts rather than from a reconstructed guess. And be explicit about what that ledger can't do: it can't make an interrupted mutation safe to repeat.
-
-Reads are different. Within a run, a read can be replayed, with at most one in-flight call per read. A successful write should bump a per-domain version, so a read → edit → verify sequence isn't mistaken for the agent going round in circles.
-
-## Two bugs that are easy to write
-
-**Holding a database transaction across a slow call.** An agent runner reads some state, then calls a health endpoint, a tool server, or the model, and the read transaction stays open the whole time. Under load the connection pool empties. The fix sounds trivial — commit or roll back before any network wait — but SQLAlchemy has a trap: rolling back expires loaded objects, so the next attribute access quietly opens a *new* transaction, possibly from a different task. Committing clean reads with `expire_on_commit=False`, and rolling back only when the session is actually dirty, avoids it. To test it, run against a pool of exactly one connection with no overflow. Any leaked transaction then deadlocks immediately, which is a far better test than hoping a bigger pool hides it.
-
-**Two things driving Compose at once.** A deploy script and an automatic scaler both run `docker compose`. Sooner or later they race: one removes a container the other expects, and the deploy fails with a "missing container" error. The natural reaction is to run a recovery command straight away — while the failing command is still running — which makes name conflicts worse. The fix is dull: every tool that touches Compose takes the same exclusive `flock`, and you always wait for a command's process to exit before starting the one meant to recover from it.
-
-## What "deterministic" means
-
-It doesn't mean nothing fails. Workers die, providers rate-limit, Docker does strange things with volumes. It means that for any run you can answer three questions from stored state, not from logs and guesswork: who owned it, which effects were accepted, and which outcomes are still unknown.
-
-If the system can't answer the third, it should say "unknown" rather than pick whichever answer looks better. I'd trust that rule more than any amount of clever retry logic. The rest of this series — [the sandbox](/blog/ai-code-sandboxes-docker-security-boundary/), [the browser](/blog/browser-agents-identity-infrastructure/), [worker capacity](/blog/autoscaling-ai-workers-queue-age-capacity/) — keeps coming back to it.
+So test it the crude way. Take a run with a dozen steps and kill the process after the first one, then after the second, and so on to the end, checking the outside world each time. Kill it between sending the request and saving the answer as well, because that's the gap this whole post is about. It's a dull afternoon. After it, a deploy in the middle of the day is just a deploy.

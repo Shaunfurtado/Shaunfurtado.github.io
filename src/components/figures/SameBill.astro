@@ -1,0 +1,97 @@
+---
+import Figure from '../Figure.astro';
+// Rounded relative change per run: scripted tools compared with direct tool calls.
+const rows: [string, number][] = [
+  ['Tool definitions per call', -60],
+  ['Input tokens', -23],
+  ['Input that missed the cache', 8],
+  ['Output tokens', 12],
+  ['Calls to the model', 18],
+  ['Cost', 2],
+];
+const zero = 70;
+const scale = 1.08;
+const sign = (n: number) => (n < 0 ? '−' : '+') + Math.abs(n) + '%';
+---
+
+<Figure
+  caption="Scripts compared with direct tool calls on the same 30 prompts, each run twice on one model. Everything that got cheaper was already cheap."
+  alt={'Change when an agent scripts its tools. ' +
+    rows.map(([name, value]) => name + ' ' + sign(value)).join(', ') +
+    '.'}
+>
+  <div class="chart">
+    {
+      rows.map(([name, value]) => (
+        <div class:list={['bar-row', { cost: name === 'Cost' }]}>
+          <span class="name">{name}</span>
+          <span class="track">
+            <span
+              class="fill"
+              style={
+                value < 0
+                  ? `right:${100 - zero}%;width:${-value * scale}%;border-radius:4px 0 0 4px`
+                  : `left:${zero}%;width:${value * scale}%;border-radius:0 4px 4px 0`
+              }
+            />
+          </span>
+          <span class="value">{sign(value)}</span>
+        </div>
+      ))
+    }
+  </div>
+</Figure>
+
+<style>
+  .chart {
+    display: grid;
+    gap: 0.62em;
+  }
+  .bar-row {
+    display: grid;
+    grid-template-columns: 13.6em 1fr 3.2em;
+    align-items: center;
+    gap: 0.9em;
+  }
+  .track {
+    position: relative;
+    height: 15px;
+  }
+  .track::after {
+    content: '';
+    position: absolute;
+    left: 70%;
+    top: -0.36em;
+    bottom: -0.36em;
+    width: 1px;
+    background: var(--muted);
+  }
+  .fill {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: color-mix(in srgb, var(--muted) 62%, transparent);
+  }
+  .value {
+    text-align: right;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+  }
+  .cost .fill {
+    background: var(--accent);
+  }
+  .cost .name,
+  .cost .value {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  @media (max-width: 560px) {
+    .bar-row {
+      grid-template-columns: 1fr 3.2em;
+      gap: 0.2em 0.7em;
+    }
+    .name {
+      grid-column: 1 / -1;
+    }
+  }
+</style>

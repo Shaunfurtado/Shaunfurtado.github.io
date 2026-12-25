@@ -1,0 +1,143 @@
+---
+import Figure from '../Figure.astro';
+const panes = [
+  { title: 'What the model saw', moved: false },
+  { title: 'What is there two seconds later', moved: true },
+];
+---
+
+<Figure
+  caption="Same coordinates, different button. A late banner pushes the page down, and a click meant for Save draft would now place the order."
+  alt="Two small browser windows with a pointer at the same position. In the first, the pointer is over a Save draft button. In the second, a banner has pushed the page down and the pointer is over Place order."
+>
+  <div class="panes">
+    {
+      panes.map(({ title, moved }) => (
+        <div>
+          <p class="mono">{title}</p>
+          <div class="window">
+            <div class="chrome">
+              <span />
+              <span />
+              <span />
+            </div>
+            <div class="page">
+              {moved && <div class="banner">Free delivery ends on Friday</div>}
+              <div class="line w70" />
+              <div class="line w45" />
+              <div class="btn solid">Place order</div>
+              <div class="btn">Save draft</div>
+              <div class="line w55" />
+              <div class="patch" />
+              <svg class="cursor" viewBox="0 0 16 20" width="16" height="20">
+                <path d="M1 1v15l4-3.6 2.7 6 2.6-1.2-2.7-5.8H13z" />
+              </svg>
+            </div>
+          </div>
+        </div>
+      ))
+    }
+  </div>
+</Figure>
+
+<style>
+  .panes {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1.4em;
+  }
+  .window {
+    margin-top: 0.7em;
+    border: 1px solid var(--edge);
+    border-radius: 0.6em;
+    background: var(--void);
+    overflow: hidden;
+  }
+  .chrome {
+    display: flex;
+    gap: 5px;
+    padding: 9px 11px;
+    border-bottom: 1px solid var(--edge);
+  }
+  .chrome span {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--edge);
+  }
+  .page {
+    position: relative;
+    height: 214px;
+    padding: 16px;
+    overflow: hidden;
+  }
+  .banner {
+    height: 32px;
+    margin-bottom: 14px;
+    padding: 0 10px;
+    border-radius: 6px;
+    background: var(--hover);
+    border: 1px solid var(--edge);
+    font-size: 12px;
+    line-height: 30px;
+    color: var(--copy);
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .line {
+    height: 8px;
+    margin-bottom: 10px;
+    border-radius: 4px;
+    background: var(--edge);
+  }
+  .w70 {
+    width: 70%;
+  }
+  .w45 {
+    width: 45%;
+    margin-bottom: 14px;
+  }
+  .w55 {
+    width: 55%;
+    margin-top: 18px;
+  }
+  .btn {
+    width: 124px;
+    height: 34px;
+    margin-bottom: 12px;
+    border: 1px solid var(--muted);
+    border-radius: 7px;
+    font-size: 13px;
+    font-weight: 550;
+    line-height: 32px;
+    text-align: center;
+    color: var(--ink);
+  }
+  .btn.solid {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: var(--void);
+  }
+  .patch {
+    position: absolute;
+    left: 62px;
+    top: 100px;
+    width: 84px;
+    height: 44px;
+    border: 1.5px dashed var(--accent);
+    border-radius: 4px;
+  }
+  .cursor {
+    position: absolute;
+    left: 103px;
+    top: 121px;
+    fill: var(--accent);
+    stroke: var(--void);
+    stroke-width: 1.2;
+  }
+  @media (max-width: 560px) {
+    .panes {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

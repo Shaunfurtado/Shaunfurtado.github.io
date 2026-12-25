@@ -1,0 +1,109 @@
+---
+import Figure from '../Figure.astro';
+---
+
+<Figure
+  caption="The same event arrives at the same moment in both. Noting your place before the read is what saves it."
+  alt="Two timelines. In the first, the reader reads the database and then starts listening, and an event that lands between the two is missed. In the second, the reader notes its place in the stream first, reads, then listens from that place, and the same event is caught."
+>
+  <div class="cases">
+    <div>
+      <b>Read, then listen</b>
+      <div class="track">
+        <span class="seg read" style="left:12%;width:30%">read database</span>
+        <span class="seg listen" style="left:62%;width:38%">listen</span>
+        <span class="event missed" style="left:52%"></span>
+      </div>
+      <p class="mono note" style="padding-left:52%"><span class="hot">missed</span></p>
+    </div>
+    <div>
+      <b>Note your place, read, then listen from there</b>
+      <div class="track">
+        <span class="mark" style="left:5%"></span>
+        <span class="reach" style="left:5%;width:57%"></span>
+        <span class="seg read" style="left:12%;width:30%">read database</span>
+        <span class="seg listen" style="left:62%;width:38%">listen from mark</span>
+        <span class="event" style="left:52%"></span>
+      </div>
+      <p class="mono note" style="padding-left:52%">caught</p>
+    </div>
+  </div>
+</Figure>
+
+<style>
+  .cases {
+    display: grid;
+    gap: 1.5em;
+  }
+  b {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .track {
+    position: relative;
+    height: 54px;
+    margin-top: 0.8em;
+    border-bottom: 1px solid var(--edge);
+  }
+  .seg {
+    position: absolute;
+    top: 0;
+    height: 40px;
+    display: grid;
+    place-items: center;
+    border-radius: 6px;
+    font-size: 0.88em;
+    line-height: 1.15;
+    text-align: center;
+  }
+  .read {
+    border: 1px solid var(--muted);
+    background: var(--void);
+    color: var(--copy);
+  }
+  .listen {
+    background: var(--ink);
+    color: var(--void);
+    font-weight: 600;
+  }
+  .event {
+    position: absolute;
+    top: 12px;
+    width: 16px;
+    height: 16px;
+    margin-left: -8px;
+    border-radius: 50%;
+    background: var(--ink);
+    z-index: 1;
+  }
+  .event::after {
+    content: '';
+    position: absolute;
+    left: 7px;
+    top: 18px;
+    height: 24px;
+    border-left: 1.5px solid currentColor;
+    color: var(--muted);
+  }
+  .event.missed {
+    background: transparent;
+    border: 2.5px solid var(--accent);
+  }
+  .mark {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    border-left: 2.5px solid var(--ink);
+  }
+  .reach {
+    position: absolute;
+    top: 45px;
+    height: 5px;
+    background: repeating-linear-gradient(90deg, var(--ink) 0 6px, transparent 6px 11px);
+    opacity: 0.55;
+  }
+  .note {
+    margin-top: 0.3em;
+    transform: translateX(-1.6em);
+  }
+</style>

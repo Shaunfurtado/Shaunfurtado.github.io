@@ -1,7 +1,7 @@
 ---
-title: 'Context Compaction for Long Agent Chats: Choosing What to Lose'
-description: Compaction in a long-running agent conversation is a trade between availability and completeness. Notes on triggers, summariser choice, what a summary may contain, and why a lossless log plus search makes a lossy summary acceptable.
-pubDate: '2026-12-01'
+title: What should a long conversation forget?
+description: Summarizing old messages keeps an agent running and loses exactly the detail someone will ask about later. How to choose what goes, and how to get it back.
+pubDate: '2026-10-28'
 tags:
 - ai-agents
 - llm
@@ -11,86 +11,66 @@ tags:
 author: Shaun Furtado
 draft: false
 canonicalURL: https://shaunfurtado.is-a.dev/blog/agent-context-compaction-checkpoints/
-seoTitle: 'Agent Context Compaction: Triggers, Summaries, and Recall'
+seoTitle: 'Agent context compaction: summaries, logs and recall'
 series: Systems in Practice
 articleId: 9
 ---
-import ArticleDiagram from '/src/components/ArticleDiagram.astro';
+import MemoryLanes from '/src/components/figures/MemoryLanes.astro';
 
-Picture an analyst who keeps one agent conversation open for a week. On Monday they pull quarterly numbers for five companies. On Tuesday they compare margins and build a chart. On Thursday they come back and ask, "what did we decide about the second one?"
+On Monday, an assistant offers you three ways to organize a report. You talk about other things for a few days. On Thursday you write, "Let's go with the second one."
 
-The naive design keeps the last N turns and forgets everything else. It's predictable, it's cheap, and it forgets exactly the things people come back for. The other naive design keeps everything until the context window overflows, then fails. Compaction lives between those two, and I think the most useful way to design it is to be honest about what you're willing to lose.
+Between Monday and Thursday the conversation outgrew the model's context window, so the older part was replaced with a summary. The summary says: *The user and assistant discussed options for structuring the report.*
 
-## Trigger early, on a budget you can measure
+It's a perfectly good summary. It's accurate, it's short, and it has thrown away the only thing you needed.
 
-Compaction should run before the window is full, not when a request is rejected. A threshold like "80% of the budget, minus a reserve for the reply" leaves room for the turn that's about to happen: tool results, a long answer, context injected at the end.
+## You can't summarize for a question you haven't heard
 
-Measure that budget in whatever unit you can compute everywhere. If you can't load a tokeniser for every model you support, characters with a conservative ratio work fine, as long as the same estimate is used for admission, for packing history, and for the final pre-dispatch check. A request that passes one estimate and fails another is worse than a slightly pessimistic estimate used consistently.
+Every summary is a bet on what will matter later. People are bad at that bet too, which is why meeting minutes are so often useless in a dispute.
 
-The projection should include everything that goes into the call, not just the conversation. Injected context, a status block, and skill text all count, and they're easy to forget because they aren't "history".
+Some things are predictably lost, though. Exact numbers become "around". Lists lose their order, which is what broke Thursday. Things that were considered and rejected disappear completely, so the agent cheerfully suggests them again. Reasons vanish and leave bare decisions behind.
 
-## Cut on turn boundaries
+You can prompt your way to better summaries, and you should. Ask for open questions, rejected options, names, IDs and dates. But no prompt fixes the underlying problem, because the information that turns out to matter is by definition the bit that looked unimportant.
 
-Once you've decided to compact, the order matters:
+## Don't summarize the person
 
-1. Keep a recent window raw. Walk backwards from the newest turn and keep whole turns — the user message, the assistant reply, and that turn's tool evidence together — until a budget is used. Never cut inside a turn. A tool result without the call that produced it, or a reply without its question, confuses models in ways that are hard to debug.
-2. Clear old tool output first. Raw tool results are usually the largest and least reusable part of old turns. Replace them with a short placeholder that tells the model they were cleared and how to get them back.
-3. Summarise what's left of the middle. Pass the previous summary in and ask for a merged one, rather than re-summarising from scratch each time. Summaries of summaries drift. Merges drift more slowly.
+There's one part I'd never compress, and it's what the user said.
 
-```python
-def compact(turns, prior_summary, budget):
-    recent, older = split_recent(turns, budget.keep_recent)   # whole turns only
-    older = [strip_tool_output(t) for t in older]
-    summary = summarise(prior_summary, older)
-    return summary, recent
-```
+It's a small share of most agent conversations. The bulk is tool results and long answers, and a request is often a single line. It's also the part with the highest cost of getting wrong. "Keep it under two pages, and don't mention the Berlin office" may turn into "the user has preferences about length and content", and then your agent is confidently wrong in front of a client.
 
-## Constrain what the summary may say
+So keep the user's own messages, word for word, as far back as you can afford. If you have to drop some, keep the first one, which usually says what this is all for, and then the most recent. Say how many are missing. Compress everything else as hard as you like. The agent's own long answers are the best place to start, since it can write another.
 
-A free-form summary is a second model generating claims about the first model's conversation. I'd give it fixed sections — symbols, facts, numbers, URLs, artefacts, blockers, open threads — and a few hard rules: list only facts present in the source, never invent prices or identifiers, never carry credentials or one-time codes forward. Then run a redaction pass over the output anyway, because "never include secrets" is an instruction, not a guarantee.
+<MemoryLanes />
 
-Low temperature helps. So does capping the summariser's own input, so a pathological conversation can't turn compaction into its own context overflow.
+## Forgetting on top of remembering
 
-Store the summary next to the conversation, along with a marker of the first turn it doesn't cover. And leave the original events alone. Compaction should change what the model sees, never what the system remembers.
+What makes a lossy summary safe is having the original underneath. Store every message and every tool result in a log that nothing is removed from. Compaction then only changes what the model is shown. It never touches what you have.
 
-<ArticleDiagram stem="09-agent-context-compaction-checkpoints" alt="Fig. 1 — Under the threshold, a stored summary is reused. Over it, a policy-approved summariser merges older turns into a new summary. If that fails, the turn continues on the old summary or by dropping the oldest turns. The event log and search index are never compacted." />
+Give the agent a way to search that log and tell it that it can. When "the second one" makes no sense, it can look for the last numbered list about report structure, and answer as though it had remembered all along. Plain keyword search does surprisingly well here, because people tend to reuse the words that were used the first time.
 
-## The summariser is subject to the same policy as the chat
+The other benefit is for you. When the summaries turn out to be bad, you can fix the prompt and produce them again from the source. If the summary replaced the messages, you're stuck with every mistake it ever made.
 
-It's tempting to send compaction to the cheapest model you have access to. A good default order is: an explicitly configured summariser, then any allowed model that's small, then the chat model itself.
+## When, and how
 
-The important word there is *allowed*. If a workspace keeps certain content on a self-hosted model, compaction can't become the side door that sends a summary of that content to a cheaper cloud model. A summary of confidential material is confidential material. Run the summariser request through the same inference policy check as any other call, and fall back to a less ideal model rather than bypass the check.
+**Between turns.** Compacting in the middle of a task can separate a tool call from its result, and most model APIs will reject the request outright.
 
-## Availability or completeness — pick one on purpose
+**With room to spare.** Start at around 80 percent of your budget. If you wait until you've hit the limit, you'll be making the summary and answering the user in the same rushed moment.
 
-The textbook rule is that a failed or empty summary must never advance history. If you couldn't summarise the older turns, you shouldn't drop them.
+**From the log.** Summarizing a summary is like photocopying a photocopy. After the third round, a tentative idea from Monday has become a firm decision.
 
-I've come round to thinking that's the wrong default for an interactive product. Consider what it means in practice. The summariser times out after 45 seconds. Under the textbook rule, the user's turn now either fails or runs with a context that's still too large, and every following turn hits the same wall. The conversation is effectively dead until someone intervenes.
+**Without blocking.** If the summary fails, or the model writing it is down, carry on with the old one. Move the marker that says "everything before this point is summarized" only once the new summary is safely stored. Moving it first creates a stretch of conversation that's in neither place.
 
-The alternative is to keep going. If the summariser returns nothing but there's a previous summary, keep the old summary and still move the recent window forward. If it throws, do the same. If there's no previous summary at all, drop the oldest turns until things fit, and record that you did. In every case some turns disappear from the model's view, and the conversation stays usable.
+## The limit you forgot about
 
-That's a loss of completeness in exchange for availability, and I think it's the right trade *only if* the loss is recoverable. Which brings me to the half of compaction people tend to skip.
+There's a bug worth looking for in your own code this week. Agents tend to collect limits. Someone adds "only send the last twenty turns" early on, as a precaution. Later, somebody else builds proper compaction that triggers when the conversation gets too *large*.
 
-## Recall makes lossy summaries survivable
+Now have a long conversation made of short messages. It passes twenty turns while still being small, so compaction never triggers. The early turns drop off the end without a summary. No error, no log line, and the agent simply has no idea what you agreed on Monday.
 
-If everything that leaves the model's view is still in an append-only event log, and the agent has a way to search it, then compaction is a cache eviction rather than a deletion.
+Write down every limit between your database and the model, in the order they apply, and ask of each one whether it tells anybody when it drops something.
 
-Two tools are enough: search over the conversation's events (full-text search with SQLite FTS5 or Postgres works well; you can fuse in an embedding retriever with reciprocal rank fusion if you need it), and expand, which returns a small window around a hit. Keep both lean by default. Search should return a handful of short hit cards, not windows of context. Expand should have a hard radius and character cap. Tell the agent to expand at most a couple of times per turn, and to re-fetch the original source if what it found is still truncated.
+## Being asked to forget
 
-The details that made search useful in my experiments were boring ones. Exclude lifecycle noise ("response completed", "run started") from the index, or the top hits will be markers rather than evidence. Rank hits from the current turn lower. Add stop words. Strip secrets before indexing. Scope search to the current conversation or one explicitly named conversation the user owns, and make zero hits say "not found here", not "doesn't exist".
+So far I've treated forgetting as a problem. Sometimes it's a request. If someone turns off memory, or deletes a conversation, then the summary, the search index and anything built from them have to go too.
 
-There's one more rule I'd keep: facts from a summary are weak evidence. If a number from the summary is going into today's answer, the agent should expand the original or fetch it again. A summary tells you where to look. It shouldn't be quoted as a source.
+Check at the last possible moment, too. Suppose you decide at the start of a request that this person's saved history can be included. The provider is busy, the request waits, and your client sends it again thirty seconds later. In between, they've switched memory off. That second attempt is a new disclosure, so it needs its own look at the setting.
 
-## Some runs shouldn't see history at all
-
-Compaction quality isn't the only way history goes wrong. A scheduled analysis that inherits an earlier chat can blend what someone *discussed* with what the data *says*. A recurring report about one company can pick up a comparison with a different company that someone ran by hand the week before.
-
-For scheduled and triggered runs, I'd start with zero prior turns and let the run read what it needs from current, saved records. For "inspect this saved thing" runs, pass only the last message or two, labelled as being for resolving references like "it" or "that alert". Context isolation is often a bigger win than better summarisation, in both correctness and cost.
-
-Structured records need care too. If a saved workflow has a schedule, a calendar of eligible days, and a large targeting payload, compacting it as one blob can drop the schedule to save the payload. Keep the small, decision-relevant fields separate from the bulky ones so they survive trimming.
-
-## What I'd still worry about
-
-Overlap: if the stored summary is prepended to the recent window, and the window has moved since the last compaction, the two can cover some of the same turns. That wastes a few hundred characters, not correctness, but it's worth tracking. Character-based budgets are fine for one provider and loose for others. And an agent that never searches its history will behave exactly like one that has no history, so it's worth checking in evaluations that it actually reaches for search when a question refers to something old.
-
-The part I'm confident about is the split: an event log that keeps everything, a model view that keeps little, and a search tool between them. With that in place, the summariser is allowed to be imperfect.
+An assistant that remembers everything sounds wonderful for about a week. What people seem to want is something closer to a good colleague, who remembers what you asked for, can look up the rest, and drops a subject when you tell them to.

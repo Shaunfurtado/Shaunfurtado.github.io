@@ -1,0 +1,103 @@
+---
+import Figure from '../Figure.astro';
+const panels = [
+  { title: 'Every worker takes anything', slots: 'PPPPPPPP', queue: 6, verdict: 'Nothing can finish' },
+  { title: 'Two workers only take child jobs', slots: 'PPPPPPCC', queue: 4, verdict: 'Work keeps moving' },
+];
+---
+
+<Figure
+  caption="Eight workers under load. If they all take anything, they can all end up as parents, waiting for child jobs that have nowhere to run."
+  alt="Two groups of eight worker slots. In the first, all eight hold parent jobs that are waiting, with six child jobs queued. In the second, two slots are reserved and running child jobs while six hold parents, with four child jobs queued."
+>
+  <div class="panels">
+    {
+      panels.map(({ title, slots, queue, verdict }) => (
+        <div>
+          <b>{title}</b>
+          <div class="slots">
+            {[...slots].map((kind) => (
+              <span class={kind === 'P' ? 'parent' : 'child'}>
+                {kind === 'P' ? 'parent' : 'child'}
+              </span>
+            ))}
+          </div>
+          <div class="queue">
+            <span class="mono">Child jobs waiting</span>
+            <span class="pips">
+              {Array.from({ length: queue }, () => (
+                <i />
+              ))}
+            </span>
+          </div>
+          <p class="verdict">{verdict}</p>
+        </div>
+      ))
+    }
+  </div>
+</Figure>
+
+<style>
+  .panels {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2em;
+  }
+  b {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .slots {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    margin: 0.85em 0;
+  }
+  .slots span {
+    display: grid;
+    place-items: center;
+    height: 44px;
+    border-radius: 6px;
+    font-size: 0.8em;
+  }
+  .parent {
+    border: 1px solid var(--muted);
+    color: var(--copy);
+    background: repeating-linear-gradient(
+      -45deg,
+      color-mix(in srgb, var(--muted) 15%, transparent) 0 5px,
+      transparent 5px 11px
+    );
+  }
+  .child {
+    background: var(--accent);
+    color: var(--void);
+    font-weight: 600;
+  }
+  .queue {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4em 0.9em;
+  }
+  .pips {
+    display: flex;
+    gap: 5px;
+  }
+  .pips i {
+    width: 11px;
+    height: 11px;
+    border-radius: 3px;
+    border: 1.5px solid var(--accent);
+  }
+  .verdict {
+    margin-top: 0.7em;
+    color: var(--ink);
+  }
+  @media (max-width: 560px) {
+    .panels {
+      grid-template-columns: 1fr;
+      gap: 1.8em;
+    }
+  }
+</style>

@@ -1,0 +1,162 @@
+---
+import Figure from '../Figure.astro';
+// Widths are illustrative shares of one request.
+const tools = [
+  ['C', 'calendar', 7],
+  ['F', 'files', 7],
+  ['S', 'search', 7],
+  ['W', 'web', 7],
+] as const;
+---
+
+<Figure
+  caption="Simplified: a provider that puts tools first and reuses the longest matching start. The new tool is called “alerts”. Try each way of adding it."
+>
+  <div data-cache>
+    <p class="mono">The request that was cached</p>
+    <div class="strip">
+      {
+        tools.map(([letter, name, width]) => (
+          <span class="cell hit" style={`flex:${width}`} title={name}>
+            {letter}
+          </span>
+        ))
+      }
+      <span class="cell hit" style="flex:18">system</span>
+      <span class="cell hit" style="flex:40">conversation</span>
+    </div>
+    <p class="mono second">The next request</p>
+    <div class="strip" data-next>
+      <span class="cell new" style="flex:7" title="alerts">A</span>
+      {
+        tools.map(([letter, name, width]) => (
+          <span class="cell miss" style={`flex:${width}`} title={name}>
+            {letter}
+          </span>
+        ))
+      }
+      <span class="cell miss" style="flex:18">system</span>
+      <span class="cell miss" style="flex:40">conversation</span>
+    </div>
+    <p class="result" role="status" data-result>
+      Sorted by name, “alerts” goes to the front. Nothing after it lines up, so nothing is reused.
+    </p>
+    <div class="choices" role="group" aria-label="How the new tool is added" hidden data-choices>
+      <button type="button" data-mode="sort" aria-pressed="true">Sort by name</button>
+      <button type="button" data-mode="append" aria-pressed="false">Append to the list</button>
+      <button type="button" data-mode="chat" aria-pressed="false">Add it in the conversation</button>
+    </div>
+  </div>
+</Figure>
+
+<style is:global>
+  .strip {
+    display: flex;
+    gap: 2px;
+    margin-top: 0.5em;
+  }
+  .strip .cell {
+    display: grid;
+    place-items: center;
+    min-width: 0;
+    height: 42px;
+    border-radius: 4px;
+    font-size: 0.86em;
+    overflow: hidden;
+  }
+  .strip .hit {
+    background: var(--ink);
+    color: var(--void);
+    font-weight: 600;
+  }
+  .strip .miss {
+    border: 1px solid var(--edge);
+    color: var(--muted);
+  }
+  .strip .new {
+    background: var(--accent);
+    color: var(--void);
+    font-weight: 700;
+  }
+</style>
+<style>
+  .second {
+    margin-top: 1.2em;
+  }
+  .result {
+    margin-top: 1em;
+    min-height: 2.9em;
+    color: var(--ink);
+  }
+  .choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6em;
+    margin-top: 0.9em;
+  }
+  .choices button {
+    padding: 0.5em 0.95em;
+    border: 1px solid var(--edge);
+    border-radius: 0.5em;
+    color: var(--copy);
+    font-size: 0.95em;
+  }
+  .choices button[aria-pressed='true'] {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+</style>
+
+<script>
+  type Cell = [label: string, title: string, width: number, kind: 'hit' | 'miss' | 'new'];
+  const names: [string, string][] = [
+    ['C', 'calendar'],
+    ['F', 'files'],
+    ['S', 'search'],
+    ['W', 'web'],
+  ];
+  const tools = (kind: Cell[3]): Cell[] => names.map(([l, n]) => [l, n, 7, kind]);
+  const added: Cell = ['A', 'alerts', 7, 'new'];
+  const rest = (kind: Cell[3]): Cell[] => [
+    ['system', 'system prompt', 18, kind],
+    ['conversation', 'conversation', 40, kind],
+  ];
+  const modes: Record<string, { cells: Cell[]; text: string }> = {
+    sort: {
+      cells: [added, ...tools('miss'), ...rest('miss')],
+      text: 'Sorted by name, “alerts” goes to the front. Nothing after it lines up, so nothing is reused.',
+    },
+    append: {
+      cells: [...tools('hit'), added, ...rest('miss')],
+      text: 'The old tools still match. The system prompt and the whole conversation come after the change, so they are paid for again.',
+    },
+    chat: {
+      cells: [...tools('hit'), ...rest('hit'), added],
+      text: 'The start of the request is untouched. Only the new definition at the end is new.',
+    },
+  };
+  for (const root of document.querySelectorAll<HTMLElement>('[data-cache]')) {
+    const strip = root.querySelector<HTMLElement>('[data-next]')!;
+    const result = root.querySelector<HTMLElement>('[data-result]')!;
+    const choices = root.querySelector<HTMLElement>('[data-choices]')!;
+    const buttons = choices.querySelectorAll<HTMLButtonElement>('button');
+    choices.hidden = false;
+    for (const button of buttons) {
+      button.onclick = () => {
+        const { cells, text } = modes[button.dataset.mode!];
+        strip.replaceChildren(
+          ...cells.map(([label, title, width, kind]) => {
+            const cell = document.createElement('span');
+            cell.className = 'cell ' + kind;
+            cell.style.flex = String(width);
+            cell.title = title;
+            cell.textContent = label;
+            return cell;
+          }),
+        );
+        result.textContent = text;
+        buttons.forEach((b) => b.setAttribute('aria-pressed', String(b === button)));
+      };
+    }
+  }
+</script>

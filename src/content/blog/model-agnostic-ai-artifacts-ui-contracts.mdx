@@ -1,7 +1,7 @@
 ---
-title: Let the Model Describe the Interface, Not Write It
-description: An argument for agent-generated UI built on a closed, typed spec — data by reference, no styling or handlers in props, invalid specs returned as repairable results, sources that must be real, and a tightly fenced HTML escape hatch.
-pubDate: '2026-12-22'
+title: Let the model describe the interface
+description: Models can write HTML, and for saved, shared dashboards I’d rather they didn’t. The case for a small vocabulary that your own code knows how to draw.
+pubDate: '2026-11-19'
 tags:
 - ai-agents
 - frontend-development
@@ -11,98 +11,71 @@ tags:
 author: Shaun Furtado
 draft: false
 canonicalURL: https://shaunfurtado.is-a.dev/blog/model-agnostic-ai-artifacts-ui-contracts/
-seoTitle: 'Agent-Generated UI: Typed Specs, Repairable Errors, and Safe HTML'
+seoTitle: 'Generative UI: let the model describe, let your code draw'
 series: Systems in Practice
 articleId: 13
 ---
-import ArticleDiagram from '/src/components/ArticleDiagram.astro';
+import SpecToPanel from '/src/components/figures/SpecToPanel.astro';
 
-Ask an agent for "a dashboard of my tech holdings with an earnings calendar", and there are two broad ways to get one.
+Ask a good model for a dashboard and it'll write you one: HTML, CSS, a bit of JavaScript, a tasteful gradient. The demo is wonderful.
 
-The first is to let the model write the interface: a React component, a block of HTML and CSS, maybe a little script for interactivity. It's impressive in a demo. It's also a frontend you didn't write, rendering numbers you can't trace, with behaviour nobody reviewed, regenerated slightly differently every time.
+The second week is less so. Every dashboard has its own idea of what a button looks like. The dark theme works on some of them. The numbers were correct on the day they were typed in. One of them has a slider that glides beautifully and changes nothing, because your sanitizer, doing its job, removed the script that made it work.
 
-The second is to give the model a vocabulary. It doesn't write the dashboard. It *describes* one, in a small typed language your own code knows how to render. I think the second is the right default for almost any product that people rely on, and this post is about what that language needs in order to hold up.
+That slider is the whole problem in miniature. You can't safely run arbitrary code that a model wrote, and without the code you have a picture of an interface.
 
-## A closed spec, validated twice
+## A small vocabulary
 
-The spec should be boring and strict. In Python I'd reach for Pydantic with `extra="forbid"` at every level, so a field the model invents is an error rather than something silently ignored:
+The alternative is to have the model say what it wants and let your code draw it.
 
-```python
-class Panel(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    id: str = Field(pattern=r"^[a-z][a-z0-9-]*$")
-    kind: PanelKind                  # a fixed enum: table, chart, notes, ...
-    at: GridSlot                     # x + w <= 12 on a 12-column grid
-    source: DataRef | None = None    # where the data comes from
-    options: dict[str, Any] = {}
-    actions: list[ActionName] = []   # named behaviours the frontend implements
+<SpecToPanel />
+
+The model picks from a list of things you know how to build: a table, a bar chart, a metric, a comparison, a note. It fills in a title, a source and some options. Your components do the rest, and they already handle your theme, narrow screens, keyboards and empty states, because you built them once with care.
+
+It isn't a new idea. [Vega-Lite](https://vega.github.io/vega-lite/) has been describing charts in short JSON documents for years, and people like it for the reasons you'd want here. The description is small enough to read, check, store and compare.
+
+You do lose something. The model can't surprise you with a layout you hadn't thought of. For a one-off explanation that's a real loss, and I'll come back to it. For something a team opens every morning, surprise isn't the goal.
+
+## Point at data, don't copy it
+
+When a model writes `"revenue": 48200` into a panel, that number has passed through a language model on its way to the screen. It's probably right. It's also frozen, and nobody can tell where it came from.
+
+Have the panel name its source instead, and let the server fetch it with the viewer's permissions. The same dashboard opened by two people then shows each of them what they're allowed to see. Opened next month, it shows next month.
+
+Words are different. A note that says "Thursday was the storm" is something the model wrote, and it should look like it. Mixing the two is how generated commentary ends up being quoted as data.
+
+## Error messages are prompts
+
+The model will get the format wrong sometimes. What happens next depends mostly on what you tell it.
+
+The natural instinct is to return the full validation output, or the rules for the whole format, on the theory that more help is better. It doesn't seem to work. The model rereads all the rules, fixes two things, and breaks a third.
+
+Compare that with this:
+
+```text
+Panel 2: "source" is not valid. You sent "delivery_data".
+Choose one of: deliveries, suppliers, returns.
 ```
 
-A fixed list of panel kinds. A grid with simple arithmetic rules. Ids that are safe to use as keys and anchors. Then validate it again in the frontend, against the same rules, and fail closed there too. Two validators sound redundant until one of them gets a bug.
+It names the field, repeats what was sent, and lists what's allowed. In one before-and-after on the same request, a change along these lines took publishing from four attempts to one. It's how I'd want a form to treat me, and it turns out models have similar tastes.
 
-Be forgiving where models are predictably bad and strict where they're dangerous. Models are poor at grid arithmetic, so overlapping panels can simply be packed downward. They are also very willing to put `style`, `className`, `onClick`, `href`, `src`, or `dangerouslySetInnerHTML` into an options object if you let them. Forbid those keys outright. Styling belongs to the design system. Behaviour belongs to a short list of named actions — "refresh", "open details", "export" — that your frontend implements and your security review has seen.
+## Behavior works the same way
 
-## Data by reference, never by value
+Back to that slider. The spec can describe it, too: here's an input called `growth` from 0 to 20 percent, and here's a value that is `revenue * (1 + growth)`. Your code owns the arithmetic, on a short list of permitted operations, and nothing the model wrote is ever executed.
 
-This is the decision that matters most, and it's easy to get wrong.
+It covers calculators, filters, toggles and sorting, which is nearly everything anyone asks for. Let the document say what it wants to do, and let the page decide how.
 
-If a table panel carries its own rows, the model can put any numbers it likes in them, and they'll render with exactly the same authority as real data. So a panel shouldn't carry data at all. It carries a *reference*: which allowlisted data source to call, with which parameters.
+## Living with old ones
 
-```json
-{ "source": { "from": "holdings", "params": { "account": "primary" } } }
-```
+People save these things, and in a year you'll have thousands written against last year's format. Put a version number in from the first day. When you rename a field, keep a small function that upgrades the old shape when it's opened. A spec makes that possible. A thousand hand-written HTML pages can only be left as they are.
 
-The frontend resolves that through the normal authenticated API, as the current user, with their permissions. The model chooses *what* to show. It never gets to supply the numbers. Reject parameters whose keys look like secrets — `api_key`, `password`, `token`, `pin` — because sooner or later a model will try to be helpful with one.
+Layout belongs on your side, too. Models are poor at grid arithmetic and will happily overlap two panels. Let them say "wide" or "small" and put things in order, and have your code pack the grid. If somebody then drags a panel somewhere, leave it there.
 
-## An invalid spec is a result, not an exception
+And be strict about the word "done". A panel that was validated and stored but never put on the page counts as finished in most logs. The person looking at an empty screen has a different view.
 
-The tool the agent uses to apply a spec will often receive something invalid. How it says so changes the agent's behaviour a lot.
+## Keep a door open
 
-If an invalid spec raises an error, the agent tends to read it as "this tool is broken" and do something drastic: retry wholesale, switch approach, or apologise and stop. If the tool returns a normal result that says the change wasn't applied and lists exactly what was wrong, the agent treats it as feedback and fixes the field.
+Sometimes free-form HTML is the right answer: an explanation with a custom diagram, a toy, a one-time page. I'd allow it, in a sandboxed iframe on its own terms, clearly marked as something the model made.
 
-```python
-return {
-    "applied": False,
-    "errors": [
-        {"path": "panels[2].at.w", "problem": "x + w must be <= 12"},
-        {"path": "panels[4].options.style", "problem": "styling is not allowed"},
-    ],
-    "hint": "Fix these fields and resubmit once.",
-}
-```
+The attribute to watch is `sandbox`. Allowing scripts is reasonable. Allowing `allow-same-origin` along with them, for content from your own domain, lets the page inside remove its own sandbox, and [MDN warns about this](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe#sandbox) in as many words. So choose one, and make it scripts.
 
-The error messages themselves are part of the interface. A failure that repeats the entire rulebook every time is surprisingly hard for a model to act on. One that names the failing field, and where relevant lists the valid choices it actually has, usually gets fixed on the next attempt. Pair that with a dry-run tool so the agent can check a large change before applying it.
-
-Every applied change should become a versioned snapshot. Restoring the view later should load the latest snapshot, not replay the conversation and hope the model makes the same choices again.
-
-<ArticleDiagram stem="13-model-agnostic-ai-artifacts-ui-contracts" alt="Fig. 1 — The model proposes a spec through a tool. Validation either returns repairable errors or checks sources and saves a versioned snapshot, which the product's own components render." />
-
-## Sources have to be real
-
-Research output — an earnings comparison, a timeline of events, a table of evidence — has a problem that layout doesn't: every row is a claim.
-
-I'd make every row point at a source, and make "source" mean something checkable. A URL is only acceptable if this run actually retrieved it. A document must be one the user saved. Anything else should be a receipt: the id of a successful tool call that belongs to this run, which the server looks up before accepting the reference. The model can't cite a page it never opened, and a confident fake link fails validation instead of reaching the screen.
-
-Numbers can go one step further. If a table cell claims "FY revenue, consolidated, in crore", let the spec *bind* that cell to a structured value — symbol, period, metric, unit, and scope — and have the server check it. Then report the result honestly: how many cells were bound and verified, and which were left as unverified text. Labelling prose as unchecked is much better than letting a polished table imply that everything in it was checked.
-
-Scope deserves a special mention in finance. A company's standalone and consolidated figures are both real and not comparable. A comparison that quietly mixes them is wrong in a way no reviewer skimming the table will catch. Making scope a required field on a bound number is cheap and prevents a whole class of mistake.
-
-## The HTML escape hatch, fenced
-
-Not everything fits a catalogue. Sooner or later someone wants a bespoke calculator or an unusual layout, and an "HTML panel" is the pragmatic answer. Treat it as a separate risk tier.
-
-On the server, reject iframes, `javascript:` URLs, `meta http-equiv`, and remote scripts, styles, and images, and cap the size. On the client, strip *every* authored `<script>` and `<style>` and wrap what remains in a host-owned kit: your stylesheet, plus a small set of behaviours you wrote. Check outbound citation links against the run's list of retrieved sources. Render it in an iframe with `sandbox="allow-scripts"` and without `allow-same-origin`, so even the kit's own script runs in an opaque origin.
-
-Here's the failure mode this creates. Imagine the agent builds a scenario calculator: an input, a slider, and a result that should update as you drag. The model writes the calculation as a handler inside a `<script>` tag. The sanitiser strips it, as designed. The slider moves and the number never changes. Nothing errors. It just looks broken.
-
-The tempting fix is to allow scripts. The better one is to move a small, bounded set of behaviours into the kit, driven by data attributes the model *can* write — a base value, a rate, a percentage — so `10,000 × 1.05 × 22%` gets computed by code you own. The model describes the calculation. Your code performs it.
-
-## "Done" has to mean the same thing everywhere
-
-One last, slightly embarrassing class of bug. An agent publishes an artifact, considers its job finished, and stops — while the user's screen still shows an empty desk, because publishing and placing are separate steps and the model only did one. The run says "published". The user sees nothing.
-
-The fix is to make the state the model thinks it has reached the same state the user sees. If publishing should put the artifact on screen, publishing should do that. Don't rely on the model remembering a second tool call.
-
-## Why this is model-agnostic
-
-None of this depends on which model is driving. A smaller model produces more invalid specs and gets more repairable errors back. A stronger one gets it right the first time more often. Both render through the same components, with the same source checks, the same snapshots, and the same sanitiser. That's the point. The contract is the thing you test and review. The model is just whoever happens to be writing to it this week. (The same idea applies to the agent loop itself — see [the post on model-agnostic harnesses](/blog/model-agnostic-agent-harness-domain-contracts/).)
+Most of the time, though, what people wanted was a bar chart of late deliveries, looking like it belonged there. That takes about five lines to describe.

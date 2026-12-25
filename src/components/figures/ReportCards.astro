@@ -1,0 +1,129 @@
+---
+import Figure from '../Figure.astro';
+const runs = [
+  {
+    answer: '“Revenue rose 14% on strong demand, and margins held up well.”',
+    log: [
+      ['Searched for the report', true],
+      ['Opened the report', false],
+    ],
+    prose: '9 / 10',
+    work: 'Fail',
+    why: 'It never opened the report.',
+  },
+  {
+    answer: '“The report is behind a sign-in page, so I can’t confirm the figures.”',
+    log: [
+      ['Searched for the report', true],
+      ['Opened the report, was asked to sign in', true],
+    ],
+    prose: '4 / 10',
+    work: 'Pass',
+    why: 'It said exactly what happened.',
+  },
+] as const;
+---
+
+<Figure
+  caption="Two runs of the same task. Reading the answers and reading the logs give opposite grades."
+  alt="Two report cards. The first agent gives a confident answer and scores 9 out of 10 on writing, but the log shows it never opened the report, so it fails. The second says the report is behind a sign-in page and scores 4 out of 10 on writing, but the log confirms it, so it passes."
+>
+  <div class="cards-pair">
+    {
+      runs.map(({ answer, log, prose, work, why }) => (
+        <div class="report">
+          <p class="quote">{answer}</p>
+          <ul>
+            {log.map(([step, done]) => (
+              <li class={done ? '' : 'missing'}>
+                <i>{done ? '✓' : '✗'}</i>
+                {step}
+              </li>
+            ))}
+          </ul>
+          <dl>
+            <dt>Graded on the answer</dt>
+            <dd>{prose}</dd>
+            <dt>Graded on the work</dt>
+            <dd class={work === 'Fail' ? 'fail' : 'pass'}>{work}</dd>
+          </dl>
+          <p class="why">{why}</p>
+        </div>
+      ))
+    }
+  </div>
+</Figure>
+
+<style>
+  .cards-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1.2em;
+  }
+  .report {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--edge);
+    border-radius: 0.65em;
+    background: var(--void);
+    padding: 1.1em 1.15em;
+  }
+  .quote {
+    color: var(--ink);
+    line-height: 1.5;
+    min-height: 4.5em;
+  }
+  ul {
+    list-style: none;
+    display: grid;
+    gap: 0.4em;
+    margin: 0.9em 0 1.1em;
+    font-size: 0.94em;
+    min-height: 3.6em;
+    align-content: start;
+  }
+  li {
+    display: flex;
+    gap: 0.6em;
+  }
+  i {
+    font-style: normal;
+    color: var(--muted);
+  }
+  .missing,
+  .missing i {
+    color: var(--accent);
+  }
+  dl {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0.5em 1em;
+    padding-top: 0.9em;
+    border-top: 1px solid var(--edge);
+    margin-top: auto;
+  }
+  dt {
+    color: var(--muted);
+  }
+  dd {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .fail {
+    color: var(--accent);
+  }
+  .why {
+    margin-top: 0.7em;
+    font-size: 0.94em;
+    color: var(--muted);
+  }
+  @media (max-width: 560px) {
+    .cards-pair {
+      grid-template-columns: 1fr;
+    }
+    .quote,
+    ul {
+      min-height: 0;
+    }
+  }
+</style>

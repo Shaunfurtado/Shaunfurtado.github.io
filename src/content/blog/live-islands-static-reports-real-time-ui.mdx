@@ -1,7 +1,7 @@
 ---
-title: Live Numbers Inside a Static Answer
-description: How to put real-time values into AI-written text safely — an explicit closed token instead of guessing, a component the sanitiser can't break, one shared subscription per conversation, and a display that always says whether a number is live.
-pubDate: '2026-12-29'
+title: Live numbers in a static answer
+description: An AI answer is text, and text doesn’t update. What it takes to put a moving number inside a paragraph without misleading the person reading it.
+pubDate: '2026-11-04'
 tags:
 - frontend-development
 - software-architecture
@@ -11,100 +11,68 @@ tags:
 author: Shaun Furtado
 draft: false
 canonicalURL: https://shaunfurtado.is-a.dev/blog/live-islands-static-reports-real-time-ui/
-seoTitle: 'Live Islands in AI-Written Text: Tokens, Shared Sockets, and Snapshots'
+seoTitle: 'Live data inside AI-written answers'
 series: Systems in Practice
 articleId: 14
 ---
-import ArticleDiagram from '/src/components/ArticleDiagram.astro';
+import LiveNumber from '/src/components/figures/LiveNumber.astro';
 
-An AI answer about markets starts going stale as soon as it's written. "The stock is at 1,512, up 0.8%" is true at 10:42 and quietly wrong at 10:47, while the reader is still on the paragraph and deciding what to do about it.
+You ask an assistant how a stock is doing. It says the price is 1,512.40, up six percent since the results came out. You go to lunch. When you get back, the sentence is still there, and it still says 1,512.40.
 
-Re-running the model to refresh a number is expensive and pointless. Having the model stream prices is worse. What you actually want is for the answer to stay a static document — the reasoning, the comparison, the conclusion — with a few small *islands* inside it that show the current value when one is available and say clearly when it isn't.
+Is it wrong? It depends on what you think the sentence is. As a record of what the assistant told you at noon, it's fine. As a display of the price, it's been out of date since about a second after it appeared. Nothing on the screen tells you which one you're looking at.
 
-Getting there is mostly about boundaries: what the model is allowed to mark as live, how that mark survives your markdown pipeline, and how many connections a page full of islands should open.
+You can make that number live. It's a nice effect, and the first time you see a figure tick over in the middle of a paragraph it feels like a small magic trick. It also turns a sentence into an instrument, and instruments have to be trusted.
 
-## Make "live" explicit and closed
+## The model has to say which numbers move
 
-The first decision is to *not* detect prices in prose. It's tempting — scan the text for "TICKER at 1234" and attach a ticker. It goes wrong in the most misleading way possible. A strike price, an analyst target, or last year's close starts ticking live next to a sentence that was about something else.
+The sentence above has two numbers in it. The price moves. The six percent is history, or at least it was when the model wrote it, and if you update one without the other you've produced a sentence that disagrees with itself.
 
-So the model has to ask for a live value explicitly, with a small token you design:
+You can't work this out afterwards by scanning the text for things that look like prices. "It opened at 1,430" looks exactly like a price too. So the model has to mark the ones it means, using a small token from a fixed list: this is the current price of this thing. Your code swaps the token for a component. If the token is malformed, or names something the reader isn't allowed to see, show plain text.
 
-```text
-{{price:NSE:INFY|last=1512.40|change=0.81|asof=2026-12-29T10:42+05:30}}
-```
+Front-end people have a name for the result. A page that's mostly static, with a few interactive pieces in it, has [islands](https://docs.astro.build/en/concepts/islands/). This blog is built that way, and there's one just below.
 
-Keep the grammar closed. An exchange and a symbol, then a short, fixed list of attributes and nothing else. Drop values containing quotes, angle brackets, or backticks, and anything that looks like an event handler. Cap the number of islands per message so a runaway answer can't open a hundred subscriptions. Historical numbers stay plain text.
+## A number that knows when it's stopped
 
-The attributes in the token are a *snapshot*: what the model saw when it wrote the sentence. They matter later.
+Try this. Both paragraphs are reading the same feed.
 
-Normalise tokens on the server before the answer is stored, including any older formats you used to accept, so the client only has to understand one shape.
+<LiveNumber />
 
-## Get through the sanitiser instead of around it
+Before you cut the feed they're identical, and that's the problem. The first one is the version that everybody writes. It holds the last value it received and shows it with total confidence, for as long as you leave the page open.
 
-If you render model output as markdown, you should be sanitising it. A good sanitiser strips unknown tags and blocks unknown URL schemes, which is exactly what makes it hard to sneak a custom element through. Every clever trick — a custom tag, a `data:` attribute, a special scheme — gets eaten, as it should.
+Having a value doesn't mean it's current. Every live number needs to carry the time it was *observed*, set by whoever measured it, because the time it arrived in your browser only tells you about the network. Compare that with the clock, and when it gets too old, stop looking live. Lose the color, say "as of 12:04", and leave the number where it is.
 
-So don't sneak. Turn the token into something the sanitiser already allows: an ordinary relative link with a reserved path prefix.
+What counts as too old depends on the thing. Three seconds is a long silence for a share price during trading hours. On a Sunday, Friday's close is as fresh as it gets.
 
-```ts
-// {{price:NSE:INFY|last=1512.40}}  ->  [INFY](/_live/price/NSE/INFY?last=1512.40)
-```
+## Late news
 
-A relative link passes through untouched. Then your markdown renderer's link override recognises the reserved prefix and renders a live price component instead of an anchor. React builds the DOM. The model never supplies a tag, an attribute, or a handler. It supplies a string your parser accepted.
+Messages can arrive out of order, particularly after a reconnection, when the page fetches a snapshot while updates are already flowing. If the snapshot is slower, it overwrites something newer.
 
-## One subscription per conversation
+The rule takes one line. Accept an update only if it was observed no earlier than the one on screen. Leave it out and you get a number that occasionally jumps backwards, which people report as "it flickers" and nobody can reproduce.
 
-An analytical answer can easily contain twenty islands, and a conversation can have several answers. A socket per chip would be absurd.
+## Only watch what's being looked at
 
-Put a provider at the conversation level. Each island registers what it needs, and the provider merges those into a deduplicated set keyed by `EXCHANGE:SYMBOL` and holds one subscription for all of them. A shape that works:
+Fifty people have a two-hundred-row table open, and most have scrolled to the first twenty rows. Subscribe to everything and you're sending ten thousand prices to be drawn off screen.
 
-- The client periodically tells an authenticated endpoint what this conversation needs — say every 30 seconds, and again when the tab becomes visible — so demand expires on its own if the page is closed.
-- It opens a WebSocket and has to send a subscribe message within a few seconds, or the server closes it.
-- The server intersects the request with what that user is actually entitled to, sends a snapshot of current values first, then ticks.
-- The client batches incoming ticks for a short window — 100 to 200 ms is plenty — before re-rendering, so a busy market doesn't redraw the page thirty times a second.
+Let the server sort and page the table, and let the browser subscribe only to the rows you can see. When the tab goes into the background, stop. When it comes back, fetch a fresh snapshot and start again. The cost then follows what people are reading, and your biggest customer's biggest list no longer sets the pace.
 
-You'll probably use server-sent events elsewhere for the agent's own progress, and it's fine to use a WebSocket here. The two streams have different recovery semantics. Run events are a log: each one matters, they're numbered, and a reconnect should resume from the last sequence. Prices are latest-value: if you missed ten ticks, you want the eleventh, not a replay. Choose the transport for the recovery story you need.
+Rationing on the server side needs similar care. Suppose your source lets you poll a hundred items at a time and you have three hundred, in two classes, important and ordinary. Rotating fairly through the important ones feels like the right thing to do. If there are always more than a hundred of those, the ordinary ones are never polled at all. Nothing fails. They just go stale while a dashboard says polling is healthy. Set aside a slice of every batch for the lower class, however small.
 
-<ArticleDiagram stem="14-live-islands-static-reports-real-time-ui" alt="Fig. 1 — The model writes closed tokens. The renderer turns them into components that share one provider and one subscription per conversation. Embedded canvases receive values by postMessage instead of opening their own connection." />
+## A socket is a long permission
 
-## Live, snapshot, or nothing — and say which
+When a page loads, you check who's asking. When a WebSocket opens, you check once, and then it might stay open until Thursday. In that time the person may have changed teams, or lost access to the thing they're watching.
 
-Each island should be in exactly one of three states, and should show it:
+Give a connection a short life. The page asks for a ticket that works once and expires in a minute, and opens the socket with it. The server closes the socket after a few minutes, and the page gets another ticket and reconnects. The reader sees nothing, and "who's asking?" gets asked again and again.
 
-```ts
-const value = live?.last ?? snapshot.last ?? null;
-const isLive = live?.last != null;
-const asOf = isLive ? null : snapshot.asof;
-```
+A ticket also keeps identity out of the address. URLs end up in logs, and anything in a URL can be edited by whoever's holding it.
 
-A live value in normal colour. Without one, the snapshot from the token in a muted style, with its "as of" time. With neither, an em dash — never a zero. A missing price rendered as `0.00` doesn't look like missing data. It looks like the stock collapsed.
+## What to keep still
 
-Make the accessible label read as a sentence ("INFY 1,512.40 rupees, up 0.81 percent, live") rather than a cluster of numbers. And when someone copies the answer, copy the values *currently shown*, flattened to plain text, not the raw token. Don't feed live values back into the model's context. They're for the person reading, and they'd change the conversation's prefix every second.
+Not everything benefits from moving.
 
-## Embedded canvases shouldn't open their own sockets
+A **saved copy** should freeze. If someone exports the answer or sends it to a colleague, put the last value in as text along with its time. A document that changes after it's been read isn't a document.
 
-If answers can contain sandboxed HTML canvases, those canvases will want live values too. Don't give them network access. Have the parent page forward ticks with `postMessage`, and have the script inside the frame check the sender:
+A **conclusion** shouldn't rest on a live number. "At 1,512.40 this looks expensive" makes sense only at 1,512.40. Leave those as plain text and the sentence stays true.
 
-```js
-window.addEventListener("message", (event) => {
-  if (event.source !== window.parent || event.data?.type !== "price-ticks") return;
-  repaint(event.data.ticks);   // keyed by EXCHANGE:SYMBOL
-});
-```
+And **screen readers** shouldn't hear every tick. A region that announces each update will talk over everything else on the page. Let people ask for the current value when they want it.
 
-Because the frame has an opaque origin, the parent can't target it by origin, so the `event.source` check is what stops another window from feeding it fake numbers.
-
-## The bugs this design invites
-
-These are the ones I'd test for before anything else, ideally in a real browser rather than a unit test, because they live in the seams between components:
-
-1. **Same symbol, different venue.** If your tick cache is keyed only by symbol, a tick from another exchange, or from a different account's feed, can overwrite the observation the user selected. Key by exchange, and by account if entitlements differ.
-2. **Any window can talk to the frame.** Forget the `event.source` check and any page that can get a reference to the frame can post prices into it.
-3. **Null becomes zero.** Covered above. It deserves a test of its own.
-4. **Symbols with odd characters.** Tickers like `M&M` will fall outside a naive token grammar, and the raw token text leaks into the answer. Decide the allowed character set from real exchange symbol lists, not from the alphabet.
-5. **Silent upstream starvation.** If prices come from a poller with a batch limit, and demand exceeds the batch, an unstable slicing order can leave some symbols unpolled for minutes. Their islands keep showing an old value with nothing visibly wrong. Rotate the overflow in a stable order, and measure each symbol's staleness.
-
-## What a good island still lacks
-
-Two things I'd add before calling this finished. First, ordering: last-write-wins is fine with one feed per symbol, and wrong as soon as two feeds disagree. Carry the source's own sequence or timestamp and refuse older values. Second, staleness: an island whose socket is open but whose ticks have stopped is the most dangerous state of all, because it looks live. After a timeout appropriate to the instrument, it should drop back to the muted "as of" display by itself.
-
-The most important thing a live number can tell you is when it stopped being live. Everything else in this design is in service of that.
+The strange thing about all this work is that it pays off when nothing's moving. Anyone can show a number changing. The component earns its place in the paragraph on the day the feed dies and it says so.

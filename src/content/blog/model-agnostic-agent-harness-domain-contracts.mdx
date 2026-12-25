@@ -1,7 +1,7 @@
 ---
-title: Model-Agnostic Doesn't Mean Models Are Interchangeable
-description: What it takes to run one agent across hosted and self-hosted models — a common wire format, per-model capability records, refusal instead of silent fallback, confidentiality that follows content, and domain rules that live in typed code rather than prompts.
-pubDate: '2027-01-05'
+title: What “model-agnostic” should mean
+description: Swapping one model for another takes a minute. Keeping your promises after the swap takes knowing what each model can do, what each error means and where the text goes.
+pubDate: '2026-12-15'
 tags:
 - ai-agents
 - software-architecture
@@ -11,99 +11,60 @@ tags:
 author: Shaun Furtado
 draft: false
 canonicalURL: https://shaunfurtado.is-a.dev/blog/model-agnostic-agent-harness-domain-contracts/
-seoTitle: 'Model-Agnostic Agent Harness: Capabilities, Refusals, and Domain Contracts'
+seoTitle: 'What model-agnostic should mean for AI agents'
 series: Systems in Practice
 articleId: 16
 ---
-import ArticleDiagram from '/src/components/ArticleDiagram.astro';
+import GateBoard from '/src/components/figures/GateBoard.astro';
 
-Sooner or later, an agent product gets asked to run on a different model. Usually it's for an ordinary reason. One customer standardises on Anthropic. Another is happy with whatever an aggregator like OpenRouter routes to. A third has confidentiality obligations and wants certain material to stay on a model running on their own hardware, behind vLLM or Ollama.
+Most model providers accept roughly the same request now. You change a URL, a key and a model name, and your agent is running on something else. It takes about a minute, and it's the reason so many products describe themselves as model-agnostic.
 
-"Model-agnostic" is easy to claim and harder to mean. An adapter that converts one request format to another gets you about a fifth of the way. The rest is deciding what the system does when a model *can't* do what the agent needs — and making sure it never pretends otherwise.
+Then somebody sends it a scanned invoice, and the new model can't see pictures. It doesn't say that. It says the invoice appears to be from a company called Example Ltd.
 
-## One wire format is the easy part
+The wire format was the easy part. What people want to know when they ask "does it work with our model?" is whether the product will still do what it promises, and whether it'll tell them when it can't.
 
-Pick one request shape and make every provider speak it. The OpenAI-compatible Chat Completions format is the obvious choice: most aggregators and self-hosted servers already expose it, and the major agent SDKs can be pointed at any compatible base URL. Native APIs can sit behind a thin translation layer.
+## Know before you send
 
-There will be gaps. Some compatible endpoints can't stream. A small adapter that turns a complete response into synthetic stream events keeps the rest of the harness from caring. Some return tool calls in slightly different shapes. Normalise them at the edge, once.
+Keep a small record for every model: how much text it accepts, whether it can call tools, whether it can see images, and where it runs. Then check each request against it before sending.
 
-That's the plumbing. It's necessary, and it isn't the hard part.
+<GateBoard />
 
-## Each model should declare what it can do
+Size is the one that catches people, because so much of the request is invisible. An agent with a full set of tools can send fifty thousand tokens before anyone has typed a word. A model with a 32,000-token window can't even say hello to it. You don't need an exact count, either. Dividing the bytes by three overestimates for most English text, and that's the direction you want to be wrong in.
 
-The hard part is that models genuinely differ, and the harness has to know how. I'd give every configured model an explicit capability record rather than inferring capability from its name:
+When a request doesn't fit, what happens next depends on who chose the model. If a person picked it by name, refuse and give the reason. Using a different one without saying so breaks a decision they made, perhaps for reasons you can't see. If it was only your default, choose something that works and carry on.
 
-```python
-class Capabilities(BaseModel):
-    context_window: int = 32_768
-    tools: bool
-    streaming: bool
-    vision: bool
-```
+## Three errors that look alike
 
-Then put a gate at dispatch — the last point before a request leaves the process — that checks every request against that record and the workspace's policy:
+Providers agree on the shape of a request and have their own ideas about failure. Behind any error there are really three situations, and each needs something different from you:
 
-```python
-def check(request, model, policy):
-    if request.tools and not model.caps.tools:
-        refuse("This model doesn't support tools.")
-    if estimate(request) + request.max_output > model.caps.context_window:
-        refuse("This request is larger than the model's context window.")
-    if request.confidential and not model.endpoint.self_hosted:
-        refuse("Confidential material can't be sent to this endpoint.")
-    if model.id not in policy.allowed_models:
-        refuse("This model isn't enabled for this workspace.")
-```
+- **Try again.** They're busy. Wait and resend.
+- **Won't ever work.** The request is too big, or malformed. Sending it again gets the same answer and possibly another charge.
+- **Somebody has to act.** The key expired, or the account is out of credit.
 
-Add the obvious others: no images to a non-vision model, no streaming from an endpoint that can't, and no third-party inference at all when the workspace has turned it off. If the endpoint configuration changes in the middle of a run, stop the run and ask for a new one rather than finishing on a different model than it started.
+The status code won't always tell you which. An oversized request can come back with the code that normally means a payment problem. If your code believes it, a user is told to check their billing when what they needed was a shorter document.
 
-## Refuse; don't fall back
+Sometimes it isn't the provider at all. Say your own database gives up waiting for a lock, and the message contains the word "timeout". If you classify errors by searching for words, that's a provider timeout, and the fix is to run the whole expensive model call again. It'll fail again, because the lock is yours. Sort errors by where they came from first, and read the message second.
 
-The important word in that gate is *refuse*. There's a strong temptation to "fall back" instead: the self-hosted endpoint is down, so quietly use the cloud one; the model can't call tools, so run a tool-less version of the agent and hope the answer is close enough.
+Even waiting isn't standard. When a server says "retry after ten minutes", OpenAI's Python library treats anything over two minutes as unreasonable and uses its own shorter delay. Anthropic's does as it's told, and your worker sits there for ten minutes. Both are defensible. You need to have decided which you want, and to make [one layer responsible](/blog/architecting-deterministic-infrastructure/) for it.
 
-For confidential material, falling back to a cloud model is a data leak with extra steps. For capabilities, a tool-less agent isn't a degraded version of the product. It's a different product that happens to have the same name. In both cases the honest behaviour is a clear refusal that a person can act on: switch model, wait for the endpoint, or narrow the request.
+## Where does the text go?
 
-## Confidentiality should follow the content
+For many companies, the reason to run a model on their own hardware is that some documents mustn't leave the building. So you mark a document as confidential, and any conversation that uses it has to stay on the internal model from then on.
 
-The policy question "is this run confidential?" is subtler than it looks. I'd make it depend on what the run *retrieved*, not what it's called or who started it. Once confidential content enters a run, the label sticks and follows it into follow-up turns, summaries, delegated child tasks, and generated artifacts. Metadata — names, counts, an empty search result — shouldn't trigger it.
+The difficulty is in "uses". If listing a folder counts, then one glance at an index marks the whole conversation, and soon everything's confidential and people start looking for a way around it. If only the final answer counts, you've missed the point. What seems to work is to mark a conversation when the content itself enters the model's context, and to record which document did it. Names, counts and empty search results don't count.
 
-That stickiness has a consequence that's easy to miss. Any auxiliary model call has to pass the same gate as the main one. A context summariser that "just uses a cheaper cloud model" is a perfect side door for confidential text. (More on that in [the compaction post](/blog/agent-context-compaction-checkpoints/).)
+Then look at the other exits. The chat model is the one everybody thinks of. The same text may also go to an embedding service for search, a speech service for reading aloud, a tracing tool that helpfully stores every prompt, and the small cheap model that writes conversation titles. A rule that covers one of five is mostly good for morale.
 
-Be honest about what "self-hosted" means, too. It's a declaration an admin makes about an endpoint, not something the harness can attest over the network. A private proxy in front of a cloud model is third-party inference, whatever its hostname says. Custom endpoints deserve their own guard rails: HTTPS for anything external; plain HTTP and private addresses only for endpoints declared self-hosted; cloud metadata and link-local addresses blocked, including when they're hidden inside IPv6 forms; the resolved address checked before the TLS handshake; redirects not followed; and changing an endpoint's origin should require entering the key again, so a pasted URL can't quietly redirect saved credentials.
+## Keep the rules out of the prompt
 
-<ArticleDiagram stem="16-model-agnostic-agent-harness-domain-contracts" alt="Fig. 1 — The agent loop runs through harness wrappers and a dispatch gate that checks every request against the model's declared capabilities and the workspace policy before any provider sees it. Tool results pass through typed domain validators that don't depend on the model." />
+If something has to be true whichever model is running, don't ask the model for it.
 
-## Counting tokens without a tokeniser
+"Never quote a figure without its date" works in a prompt until you move to a model that pays less attention to the middle of long prompts. Return the figure and its date from the tool as one value, have the display show both, and it's true for every model, including next year's. Permissions, limits, units, rounding, what needs approval: all of it is ordinary code with ordinary tests.
 
-If customers can plug in arbitrary models, you can't load a tokeniser for each one. Estimate conservatively instead — dividing bytes by three, rather than the more typical four, leaves a reasonable margin — and use *the same* estimate everywhere: admission, history packing, and the dispatch gate. If those three disagree, a request can pass admission and then fail at dispatch, which is a miserable bug to track down.
+What's left in the prompt is the part that really does belong to the model, such as tone, judgment and when to ask a question. That's the part you should expect to retune. Two models given the same instructions will read them differently, so keep a set of real tasks and run it whenever you add one.
 
-The estimate also forces a product conversation. A large tool catalogue plus instructions can easily take tens of thousands of tokens before the user says anything. On a model with a 32k window, the agent has to start with a reduced set of tools and load others on demand, and it will be slower and more fragile. Tell the admin that when they configure the model, rather than letting them find out from users.
+## So what should it mean?
 
-## The harness owns retries and quirks
+I'd put it like this. Any model you support gets the same permissions, the same rules, the same records and the same treatment when something goes wrong. How *good* the answers are will vary, and you should say so.
 
-Run the provider SDK with its own retries turned off and own them in the harness. Classify failures — transient transport, rate limited, quota exhausted, unknown tool, repeated tool call, tool results without matching calls, unsupported parameter — and treat each differently. Cap any server-requested delay. An SDK that faithfully honours a multi-hour `Retry-After` inside a job with a ten-minute timeout is a classic way to get a spinner followed by an unexplained failure.
-
-Handle model quirks in code, not in prompts. Some models write a tool call as JSON in their reply text instead of making a real call. A narrow, well-tested recovery path for that is better than a paragraph of pleading in the system prompt. If a mode means "no tools this turn", enforce it by wrapping the tools so they refuse. A truncated completion should be detected from the response and either continued or clearly marked incomplete, never presented as a finished answer.
-
-## Put domain rules where models can't negotiate
-
-The model can vary. The rules about money shouldn't. So they don't belong in the prompt, where every model interprets them a little differently. They belong in typed code that every model's output passes through:
-
-```python
-class BoundFigure(BaseModel):
-    symbol: str
-    scope: Literal["standalone", "consolidated"]
-    period: str
-    metric: Literal["revenue", "net_profit", "eps"]
-    annualised: bool = False   # only allowed in hypothetical scenarios, and disclosed
-```
-
-Never compare standalone with consolidated figures. Only annualise quarterly earnings in an explicitly hypothetical calculation, with the assumption disclosed. A cited source must be something the run actually retrieved. A report whose coverage or freshness can't be verified is held back with a stated reason. When you switch models, none of this changes, and that's exactly the property you want.
-
-Extensions follow the same principle. If users can add their own calculators, run them only in the sandbox, never import their code into the API process, attach them only when they're enabled *and* have passed their own tests, and remove them from the tool list entirely when the sandbox is unhealthy, rather than letting calls fail halfway through.
-
-## Be honest about what's been proven
-
-Two cautions. First, testing against a synthetic OpenAI-compatible server proves the plumbing, not the model. Before claiming support for a specific self-hosted stack, run the real agent against it, with real tools, at real context sizes. Second, the same discipline applies to non-model dependencies. A keyless search endpoint that starts returning bot challenges can send an agent into retry loops just as effectively as a flaky model. Pin versions, check what each dependency actually returned, and refuse clearly when it can't do the job.
-
-To me, model-agnostic doesn't mean every model gives the same answer. It means every model gets the same contract — the same refusals, the same evidence rules, the same domain checks — and when one can't meet it, the system says so instead of degrading quietly.
+A small model on a machine in the basement won't write like the largest one in the cloud. For someone who can't send their documents anywhere else, it's still by far the best model available. The product should treat it as if it belongs there, and be clear about what it can't do.

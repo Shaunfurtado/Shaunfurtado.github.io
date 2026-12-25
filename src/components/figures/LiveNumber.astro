@@ -1,0 +1,122 @@
+---
+import Figure from '../Figure.astro';
+---
+
+<Figure
+  caption="Cut the feed and watch both paragraphs. The prices are made up and generated in your browser."
+>
+  <div class="live" data-live>
+    <div class="pair">
+      <section>
+        <p class="mono">Keeps the last number</p>
+        <p class="answer">
+          ACME is trading at <span class="chip on" data-naive>1,512.40</span>, about 6% above where it
+          opened before the results call.
+        </p>
+      </section>
+      <section>
+        <p class="mono">Knows when it stopped</p>
+        <p class="answer">
+          ACME is trading at <span class="chip on" data-careful>1,512.40</span><span
+            class="asof"
+            data-asof></span>, about 6% above where it opened before the results call.
+        </p>
+      </section>
+    </div>
+    <div class="bar" hidden data-controls>
+      <button type="button" class="primary" data-toggle>Cut the feed</button>
+      <span class="mono" role="status" data-status>Feed connected</span>
+    </div>
+  </div>
+</Figure>
+
+<style>
+  .pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1.6em;
+  }
+  .answer {
+    margin-top: 0.5em;
+    font-size: 1.06em;
+    line-height: 1.65;
+  }
+  .chip {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    padding: 0.08em 0.36em;
+    border-radius: 0.3em;
+    border: 1px solid var(--edge);
+    color: var(--muted);
+  }
+  .chip.on {
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    font-weight: 600;
+  }
+  .asof {
+    font-size: 0.86em;
+    color: var(--muted);
+  }
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.7em 1.1em;
+    margin-top: 1.4em;
+  }
+  @media (max-width: 560px) {
+    .pair {
+      grid-template-columns: 1fr;
+      gap: 1.2em;
+    }
+  }
+</style>
+
+<script>
+  for (const root of document.querySelectorAll<HTMLElement>('[data-live]')) {
+    const find = <T extends HTMLElement>(name: string) =>
+      root.querySelector<T>('[data-' + name + ']')!;
+    const naive = find('naive');
+    const careful = find('careful');
+    const asOf = find('asof');
+    const status = find('status');
+    const toggle = find<HTMLButtonElement>('toggle');
+    const price = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2 });
+    const staleAfter = 3000;
+    let value = 1512.4;
+    let connected = true;
+    let visible = false;
+    let last = new Date();
+
+    function tick() {
+      const stale = Date.now() - last.getTime() > staleAfter;
+      if (connected && visible) {
+        value = Math.round((value + (Math.random() - 0.48) * 1.6) * 20) / 20;
+        last = new Date();
+        naive.textContent = careful.textContent = price.format(value);
+      }
+      const live = connected || !stale;
+      careful.classList.toggle('on', live);
+      asOf.textContent = live ? '' : ' as of ' + last.toLocaleTimeString('en-GB');
+      const next = connected
+        ? 'Feed connected'
+        : stale
+          ? 'No tick for over 3 seconds'
+          : 'Feed cut, waiting to see if it comes back';
+      if (status.textContent !== next) status.textContent = next;
+    }
+    toggle.onclick = () => {
+      connected = !connected;
+      if (connected) last = new Date();
+      toggle.textContent = connected ? 'Cut the feed' : 'Reconnect';
+      tick();
+    };
+    new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      if (visible && connected) last = new Date();
+    }).observe(root);
+    find('controls').hidden = false;
+    setInterval(tick, 900);
+  }
+</script>

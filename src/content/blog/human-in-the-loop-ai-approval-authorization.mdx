@@ -1,7 +1,7 @@
 ---
-title: 'Human-in-the-Loop for Agents: Keep the Model Out of the Approval Path'
-description: An approval that travels back through the model is a suggestion, not an authorisation. How I'd design agent approvals — server-side resolution, compare-and-swap answers, no default on silence, version-bound approvals, and write-backs with idempotency keys.
-pubDate: '2026-10-27'
+title: The approve button shouldn’t talk to the model
+description: When you say yes to an agent, who hears it? How to design approvals so that what a person agreed to is exactly what happens.
+pubDate: '2026-10-22'
 tags:
 - ai-agents
 - ux
@@ -11,84 +11,72 @@ tags:
 author: Shaun Furtado
 draft: false
 canonicalURL: https://shaunfurtado.is-a.dev/blog/human-in-the-loop-ai-approval-authorization/
-seoTitle: 'Human-in-the-Loop AI: Server-Side Approvals for Agents'
+seoTitle: 'Human-in-the-loop AI: approvals that mean something'
 series: Systems in Practice
 articleId: 12
 ---
-import ArticleDiagram from '/src/components/ArticleDiagram.astro';
+import ApprovalCard from '/src/components/figures/ApprovalCard.astro';
 
-Give an agent access to someone's brokerage account and the first feature request will be "let it place the trade after I approve". It's a reasonable request. I'd still start by not building it.
+> **Agent:** I've drafted the email to Priya with the revised quote. Shall I send it?
+>
+> **You:** Yes, go ahead.
 
-For actions that move money, the simplest human-in-the-loop design is that the human does the action. The agent can research, draft, compute position sizes, and lay out the order it would place. The order form is filled in by a person, in the broker's own interface or in yours, with no agent tool anywhere near it. If order endpoints exist in your API at all, keep them out of the agent's reach entirely: out of the tool catalogue, behind an operator-level switch that's off by default, and restricted to admins.
+What did you just approve?
 
-That sounds like dodging the problem, but it clarifies it. Once the irreversible, high-stakes actions are off the table, what's left are actions where approval can be designed properly: deploying an alert, enabling a calculator, writing a note back to a CRM. Here's how I'd design those.
+In a lot of systems, nothing in particular. Your "yes" goes into the conversation. The model reads it, decides what it meant, and calls the send tool with whatever arguments it writes at that moment. Usually that's the draft you saw. It might also be a slightly improved draft, or one with a second recipient, since you did mention Tom earlier.
 
-## Don't let the click travel through the model
+The model isn't misbehaving. It was handed a sentence and asked to interpret it. The trouble is that an approval is the one message in the conversation that shouldn't need interpreting.
 
-The most tempting implementation is also the weakest. The agent shows a card with "Deploy" and "Keep as draft". Clicking Deploy sends a message back into the conversation — something like "Approved. Deploy this workflow with confirm=true." — and the model reads it and calls the deploy tool.
+## Take the model out of the middle
 
-It works in demos. But look at where authority sits: the last step between a person's click and the action is a language model interpreting a sentence. The approval isn't tied to any particular version of the thing being approved. A model can misread it. And nothing structurally stops a model from producing `confirm=true` without the click ever happening.
+When an agent wants to do something that matters, have the tool prepare the action and stop. The server saves the exact email: recipients, subject, body, attachments. A card appears, drawn from that saved copy. When you press the button, the click goes to the server, and the server sends the saved copy.
 
-The fix is to resolve approvals on the server. The card's buttons call an authenticated endpoint, and that endpoint performs the action. The click *is* the confirmation. The model is told what happened afterwards, as a fact in its context, not as an instruction to act on.
+The model hears about it afterwards, the same way it hears about any other tool result. At no point is it holding your permission.
 
-A few rules make that robust:
+<ApprovalCard />
 
-- The tool that requests the action still refuses without explicit confirmation, and returns a structured "confirmation required" result that the UI renders as a card.
-- A shared or read-only view never authorises anything, even if the viewer can see the card.
-- After acting, read the result back. If a deploy endpoint can't confirm the thing is actually active, return a conflict instead of a cheerful success.
+You can still let people type "yes" if they like. Show the card again.
 
-There's also a race to plan for. If the user approves something while the run is still going, the agent's next edit can overtake the approval: "kept as draft", then a new review card for a slightly different version. Mark cards from a still-running run as waiting, and make them actionable only when the run has finished. Useful card states: pending, resolved, superseded by a newer review of the same thing, expired, and waiting.
+## What has to be on the card
 
-## Questions: one answer wins, and silence decides nothing
+Everything that will happen, in words the person would use. "Update record 4471" isn't enough for anybody to approve. "Change Acme's payment terms from 30 days to 60" is.
 
-Sometimes the agent needs a decision mid-run. Give it a way to ask, with a short timeout. Derive the question's id from the run, its attempt, and the tool call, so a retried tool call asks the same question rather than a duplicate. Then make answering a compare-and-swap:
+If there's an attachment, make it openable. If a message goes to a list, say how many people are on it. If the content is too long to display, don't shorten it and hope. Refuse to ask, and have the agent propose something smaller. You can't get meaningful consent for text that ends in an ellipsis.
+
+## Approve this version, once
+
+While you're reading, things move. The agent revises the draft. A colleague opens the same card on another screen and presses the button first. You press it as well, on a page that's now out of date.
+
+Checking for this and then acting on it leaves a gap in which it can change again. It's one of those problems where a single statement does the whole job:
 
 ```sql
-UPDATE questions
-   SET status = 'answered', answer = :answer
- WHERE id = :id
-   AND status = 'pending'
-   AND expires_at > now()
-   AND run_attempt = :attempt;
--- 0 rows → someone else answered, it expired, or the run moved on
+UPDATE proposals
+SET status = 'approved', approved_by = :person
+WHERE id = :id AND version = :version_on_screen AND status = 'waiting';
 ```
 
-That handles two tabs, two clicks, and a stale page in one statement, and it works the same on SQLite, where `SELECT … FOR UPDATE` doesn't help you.
+If one row changed, you have an approval, of the version that person was looking at. If none did, tell them that something changed and show them the new one. Never make a stale approval work because it seems close enough.
 
-The other rule is that there's no default answer. If nobody responds, the agent should be told that silence doesn't select an option or authorise anything. It's tempting to let a timeout pick the "safe" choice. But a default that fires on expiry is an approval nobody gave, and a late answer arriving after the default has been applied is a conflict you then have to explain to the user.
+Between the click and the action, check permissions again. It's rare for someone to lose access in those few seconds, but approvals sometimes sit in a queue overnight. Then send it with an ID the receiving service can recognize, so that [a lost reply](/blog/architecting-deterministic-infrastructure/) doesn't become a second email.
 
-## Approve exactly the thing that was tested
+## Silence isn't an answer
 
-Some approvals are about artefacts the agent created. Say the agent can propose a small calculator: some code plus test cases, evaluated in a sandbox. Passing the tests shouldn't enable it. A person should, and that approval should be bound to the exact proposal id, version, and evaluation report — and only if the evaluation passed. If anything changed between evaluation and approval, enabling fails with a clear message: review the new proposal.
+Every approval needs an expiry, and expiring has to mean no.
 
-Automation needs its own boundary. Planning-only modes and child agents shouldn't be able to approve anything. If test suites need to auto-approve, restrict that to designated test accounts and specific action types, and record each one as automation, explicitly not as human authorisation.
+It should also be long enough to read the thing. Thirty seconds is plenty for "which of these two did you mean?" and hopeless for a contract. If the two kinds of question share one timer, people learn that the way to keep things moving is to press the button before they've finished reading.
 
-## Write-backs: prepare, ask, re-check, send
+## "Always allow"
 
-The most complete flow is for an agent writing to someone else's system — updating a record, posting a note. I'd break it into steps, each with a state you can see:
+Sooner or later somebody asks for a checkbox that makes the cards stop, and they're right to. The danger is in what the checkbox remembers.
 
-1. **Prepare.** Validate the payload against the action's schema, canonicalise it, and derive an idempotency key from the run, the user, and the canonical payload. Store a row as awaiting confirmation. If the key already exists, return the stored result.
-2. **Ask.** "Send this to X?" showing the payload, with *Send* and *Don't send* and no recommended option.
-3. **Confirm.** Compare-and-swap from awaiting confirmation to confirmed.
-4. **Re-check.** Evaluate permissions and information barriers again, fresh. Access can change in the minutes between asking and answering.
-5. **Claim.** Compare-and-swap from confirmed to sending.
-6. **Act.** Call the external system with the idempotency key.
-7. **Record.** Sent or failed, plus an audit receipt.
+If it stores the name of a tool, then "always allow `send_message`" survives that tool being pointed at a different server next month. Tie the grant to the person, the tool and the place it connects to. When any of those changes, the grant is void and the card comes back.
 
-<ArticleDiagram stem="12-human-in-the-loop-ai-approval-authorization" alt="Fig. 1 — A write is prepared and stored before anyone is asked. The answer is a compare-and-swap, permissions are re-checked after approval, and the external call carries an idempotency key." />
+I'd also keep a short list of things that never get the checkbox, and an even shorter list of things the agent has no tool for at all. If your product's worst day involves an agent moving money, the most reliable approval flow is for that tool not to exist.
 
-Refuse this flow outside an interactive session. A scheduled run or a child agent has nobody to ask, so it can read but never write. And a row stuck in "sending" after a crash is an unknown outcome. Show it as unknown and let a person reconcile it, rather than retrying automatically.
+## Ask less
 
-## Handing control to a person
+Here's what undoes most of these systems. Someone decides to be careful, and the agent asks before searching the web, before running a calculation, before reading a page it has already read. By the end of the first day everyone's clicking without looking. The twentieth card is the one that matters, and it gets the same reflex as the other nineteen.
 
-Browser agents need a different kind of approval. When the agent hits a login page or an action it isn't allowed to take, the right move is often to hand the browser to the person, not to ask permission to continue. Approving that handover should give control to the human: bump a control epoch, revoke the agent's lease, and make any agent command still in flight fail because its epoch is stale. ([The browser agents post](/blog/browser-agents-identity-infrastructure/) goes into that fencing.) Consequential browser actions — submitting forms that commit to something — I'd deny in code for now, and record a forced denial if someone approves one anyway.
+A prompt that people always accept isn't protecting them. It's training them. Count how often each kind of card gets a no. If the answer is never, over hundreds of cards, then either make that action free or work out why nobody's reading.
 
-## Who's allowed to approve
-
-All of this sits on ordinary access control: roles, per-member spend limits with a warning before the hard stop, and, in finance, information barriers. Desks are walled off from each other, and some securities are restricted for some people. Admins shouldn't get a read bypass. If a member is restricted from a security, consider not streaming tokens to them at all, since a ticker can be split across stream fragments. Screen the whole answer before it's stored and shown.
-
-And check that membership is *active*, not just that the user exists. A sign-up flow that creates pending members is easy to get wrong: if most routes only check for a user, a pending account can do far more than intended.
-
-## The rule I'd start from
-
-Approvals are rows on the server. A click resolves a row. The model hears about it afterwards. If the model sits between a person's click and the action, you don't have an approval system. You have a suggestion box with very good manners.
+I'd rather have three cards a week that make someone lean toward the screen.

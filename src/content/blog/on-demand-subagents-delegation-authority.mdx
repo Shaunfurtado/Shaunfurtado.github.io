@@ -1,7 +1,7 @@
 ---
-title: 'Subagents Without the Theatre: Isolation, Evidence, and Where Authority Lives'
-description: When delegating to child agents is worth it, why a child shouldn't see the parent's transcript, how to accept its results, and why I'd fence children with a parent-only denylist and per-call permission checks rather than a tiny allowlist.
-pubDate: '2026-11-24'
+title: When a second agent is worth it
+description: Splitting work between agents buys room to think, and it isn’t cheap. How to tell when that’s a good deal, and what a helper should be allowed to do.
+pubDate: '2026-11-10'
 tags:
 - ai-agents
 - llm
@@ -11,93 +11,66 @@ tags:
 author: Shaun Furtado
 draft: false
 canonicalURL: https://shaunfurtado.is-a.dev/blog/on-demand-subagents-delegation-authority/
-seoTitle: 'On-Demand Subagents: Isolation, Evidence, and Authority'
+seoTitle: 'When to use subagents, and what they really cost'
 series: Systems in Practice
 articleId: 10
 ---
-import ArticleDiagram from '/src/components/ArticleDiagram.astro';
+import ContextSplit from '/src/components/figures/ContextSplit.astro';
 
-Most subagent demos are role-play: a "researcher", a "critic", and a "writer" passing messages to each other. It looks impressive, and it usually costs three times as much as one agent doing the job, with more places to go wrong.
+In June 2025, within a day of each other, two teams who build agents for a living published opposite advice. Cognition wrote [Don't Build Multi-Agents](https://cognition.ai/blog/dont-build-multi-agents). Anthropic described [the multi-agent system](https://www.anthropic.com/engineering/multi-agent-research-system) behind its research feature and how much better it did than a single agent.
 
-The case I find convincing is narrower. Someone asks an agent to compare two companies' annual results. Each company means finding a filing, reading a few hundred pages selectively, and extracting numbers with their scope checked. Doing both inside one conversation fills the context with two filings' worth of evidence before any comparison happens, and the second extraction is done by a model already primed by the first.
+I read both several times, looking for the one that was wrong, and I don't think either is. They were solving different problems. Cognition was thinking about writing code, where each decision depends on the last. Anthropic was thinking about research, where you can send five people to five libraries.
 
-Delegation fixes that: one child per company, each with a clean context, each returning a structured result. The parent does the comparison. That's the whole pattern. The interesting part is everything around it.
+So the useful question is which of the two your task looks like.
 
-## One level, declared up front
+## You're buying space
 
-I'd allow exactly one level of delegation. The parent is generation 0, children are generation 1, and a spawn request from a child is rejected. Children never get the spawn tool in the first place. Grandchildren and peer-to-peer agent networks multiply cost and make cancellation and accounting genuinely hard, and I've yet to see a task in this kind of product that needed them.
+The usual pitch for more agents is speed, as with more workers. What I think you're really buying is room.
 
-I'd also make delegation something a procedure declares, not something the model decides on a whim. If a "source review" procedure is the thing that benefits from parallel isolated reads, let that procedure's definition say it may spawn, how many children at most, and how many at once:
+Ask one agent to compare two long reports and it has to hold both while it thinks. By the time it starts comparing, there isn't much space left and there's a great deal to be distracted by. Give each report to a helper, and the agent that asked receives two half-page findings and has a clean desk to compare them on.
 
-```yaml
-delegation:
-  mode: isolated_child
-  max_children: 4
-  max_concurrent: 4
-```
+<ContextSplit />
 
-Gate it on a permission as well, and consider a per-user daily limit for expensive deep-research runs. Reserve against that limit idempotently, so a retried spawn doesn't count twice.
+The helpers' windows fill up with all the mess of doing the work: the wrong pages, the failed searches, the table that had to be read twice. When they're finished, the mess is thrown away and the finding is kept. That's the whole trick, and it's a good one.
 
-## Children are durable records, not coroutines
+It works when the parts don't need to talk to each other. If helper two has to know what helper one decided, you've cut the task in the wrong place.
 
-A child that only exists in the parent's memory dies with the parent's worker. I'd make each child a row in a table, with a lease, a heartbeat, an attempt counter, and an idempotency key derived from the task. That gives you states you can show and reason about: submitted, queued, running, needs input, completed, partial, failed, cancel requested, cancelled, timed out.
+## The bill
 
-The parent gets three operations: start, check status, and cancel. Starting waits briefly — say fifteen seconds — and then returns a handle the parent can poll. Cancelling the parent cascades to its children. After a crash, reconciliation re-queues only the work that's safe to run again.
+Anthropic's post is refreshingly direct about the cost. Agents used about four times the tokens of a chat, and multi-agent systems about fifteen times.
 
-Running out of capacity should be a normal result, not an exception. If spawning returns "capacity reached" as data, the parent can do the work itself or wait. If it raises, models tend to treat it as a failure of the whole task and give up.
+I can add one small data point. On a single research task, tried both ways, one agent needed 13 model calls. An agent with a helper needed 27, and read about 70 percent more input. Part of the difference was the first agent double-checking what its helper had already checked, which I find very human. It's one trial, so treat it as an anecdote with a number attached.
 
-## The child shouldn't see the transcript
+What you're paying for is independence. If thoroughness matters, or one agent keeps running out of room, that can be money well spent. For everything else, one agent with a good set of tools is cheaper and much easier to debug.
 
-The function that builds a child's context should have no parameter for the parent's conversation. A child gets a short system prefix, one typed task envelope, the procedure it's following, and only the injected context that procedure asks for.
+## Write the brief properly
 
-```json
-{
-  "objective": "Extract FY26 and FY25 consolidated revenue and net profit from the annual report",
-  "acceptance": { "min_evidence": 1, "schema": "source_review.v1" },
-  "inputs": { "company": "EXAMPLE", "period": "FY26" },
-  "parent": { "run": "…", "workspace_version": 41 }
-}
-```
+A helper starts with nothing. It hasn't seen the conversation, doesn't know why you're asking, and can't ask you. If the instruction is "look into supplier delays", you'll get an essay about supply chains.
 
-Leaving out the transcript isn't only about tokens. The parent's history is where its half-formed conclusions live. A child that reads "I think margins fell" in the parent's notes tends to find margins falling. If you want independent evidence, give the child an independent starting point.
+I find it helps to imagine emailing a contractor who's never met you. What are you trying to find out? What have you already ruled out? Which sources count? What should come back, in what form, and how long should they spend on it?
 
-## Accept results on evidence
+Then ask for evidence along with the finding. "Three of the ten missed their dates" is only useful with the names and where that was written. The agent that asked should be able to check a claim without doing the work again. And an unfinished answer that says what's missing is worth more than a finished one that doesn't mention it.
 
-A child's result should be validated before the parent sees it. The output must match the declared schema. A "completed" result must carry at least the required number of evidence references that resolve to real, successful reads, plus at least one finding. Partial and failed results should still be accepted *as* partial or failed, so the parent can merge what was done instead of starting again.
+## What a helper may do
 
-What the parent receives should be a deterministic projection of the result, not another model's summary of it. Adding a summarisation step between child and parent is how a careful extraction picks up a confident error.
+Helpers read. The agent that's talking to the person does the writing.
 
-One practical failure I'd plan for: children returning perfectly reasonable prose that fails the structured contract every time. The fix is almost always to show the child the exact output shape in its instructions, with an example, rather than describing it in words.
+This isn't because helpers are dim. It's that a helper can't ask anybody for permission, and two of them editing the same thing will undo each other's work. If one reaches something that needs [a person's approval](/blog/human-in-the-loop-ai-approval-authorization/), it should stop and hand the question back. Cognition's more recent [follow-up](https://cognition.ai/blog/multi-agents-working) arrives somewhere similar: plenty of agents thinking, one of them writing.
 
-<ArticleDiagram stem="10-on-demand-subagents-delegation-authority" alt="Fig. 1 — A procedure declares that it may delegate. The parent creates a durable child record on a reserved queue. The child sees a task envelope, not the transcript, and its result must pass schema and evidence checks before the parent can use it." />
+A helper gets the permissions of the person who asked, or fewer. Watch for one bug in particular here. If code says "when there's a list of allowed tools, apply it", then an empty list means no restriction, and the helper with no permissions has all of them. Empty has to mean nothing.
 
-## Allowlist or denylist?
+And helpers don't get helpers. One level is enough to be useful. Two is enough to lose track of who's spending your money.
 
-This is the decision I've changed my mind about.
+## Limits you mean
 
-The instinctive design is strict: give each child a short allowlist of read-only tools, intersect it with the user's permissions and the procedure's suggestions, and put hard ceilings on everything — a handful of turns, ninety seconds, a few web fetches, a small dollar budget. It feels safe, and on paper it is.
+Give each helper a ceiling on steps and time, and make it real. It's tempting to extend a helper that seems to be getting somewhere. Research always seems to be getting somewhere. A twenty-step job turns into a hundred steps, many of them fetching the same page again.
 
-In practice, a short allowlist starves children. A real source review needs a tool you didn't anticipate: a calculation in a sandbox because the filing gives quarterly figures, a browser read because the PDF sits behind a viewer. A fixed time ceiling is shorter than some legitimate reads. The children time out or return partial work, the parent retries or gives up, and you've paid for the attempt either way.
+Watch for duplicate work as well, though be careful about what you call a duplicate. If you match on website, a helper reading a company's results and another reading its careers page become one helper, and one of your questions disappears. Compare the questions. The time to make helpers take turns is when they're really sharing something, like a single browser window.
 
-The design I'd choose now inverts the list. A child gets every tool available at runtime, filtered by the user's permissions, *minus* a parent-only set: spawning, changing procedures or extensions, publishing to the user's workspace, and planning. Budgets become counters you observe rather than ceilings that kill.
+If helpers run as jobs on the same queue as their parent, reserve some workers for them. I've written about [how that goes wrong](/blog/python-rq-production-scaling-patterns/).
 
-```python
-tools = set(runtime_tools)
-if user_permissions:
-    tools &= allowed_for(user_permissions)
-tools -= PARENT_ONLY            # spawn, procedures, extensions, publish, plans
-```
+## Is anybody using it?
 
-This only works because authority doesn't live in the list. It lives in the permission check that wraps every tool call and runs fresh each time, in run-level limits on tool calls, model calls and reserved tokens, in a breaker for identical repeated calls, and in deadlines and spend limits. A child can't publish, can't change procedures, can't spawn, and can't do anything the user couldn't do. Children should also get read access to integrations but never write access, because writes need a confirmation from a person and a child has nobody to ask.
+My favorite finding about multi-agent systems is a dull one. Somebody goes to the trouble of building delegation, tests it, ships it, and later counts how often it's been used. In one set of nearly a thousand runs, most of them scheduled or automated, the answer was zero. The feature was there and it worked. The model had simply never seen a reason to call it.
 
-"Delegate work, not authority" is still right. The lesson is that authority is enforced at the call, not by how short you make the child's menu.
-
-## Failure modes worth testing on purpose
-
-**Queue deadlock.** Parents wait for children while holding a worker. If idle child workers are allowed to steal parent jobs, a busy system can end up with every slot holding a parent that's waiting for a child with nowhere to run. Reserve child capacity for children, always.
-
-**Your own loop breaker.** A breaker that stops two identical tool calls in a row is a good defence against loops. It will also kill a parent that's legitimately polling a child's status. Exempt delegation waits from that check but keep them under the overall tool-call limit, and make each wait long enough that polling isn't frantic.
-
-**Missing cost.** If a child's cost comes from what the SDK happens to report, interrupted or retried children can look free. Project cost from your own call records, including retries and cancellations, and never read missing cost as zero.
-
-When delegation works, it's undramatic. Two children each return a figure with its source and scope, the parent computes the growth rate, and the user's follow-up question gets answered without another tool call because the evidence is already structured. That's the bar I'd hold it to: not that it looks like a team, but that the final answer is better sourced than one agent would have managed alone.
+If you've built this, go and count. And if the number turns out to be zero, look at the answers before you do anything about it. It's possible the model was right.

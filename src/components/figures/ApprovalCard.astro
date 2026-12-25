@@ -1,0 +1,143 @@
+---
+import Figure from '../Figure.astro';
+const notes = [
+  ['The exact payload', 'What is shown is what will be sent, character for character.'],
+  ['The version it belongs to', 'Edit the draft and this card stops working.'],
+  ['A real deadline', 'When it passes, nothing happens. Silence is never a yes.'],
+  ['Two equal buttons', 'No highlighted default to click through on a busy afternoon.'],
+];
+---
+
+<Figure
+  caption="An approval card with everything the server needs to check, and nothing the model can click."
+  alt="A mock approval card asking whether to add a note to a customer record. Four numbered notes point at the exact payload, the draft version, the deadline and the two equally weighted buttons."
+>
+  <div class="wrap">
+    <div class="card-mock">
+      <p class="ask">Add this note to the customer record?</p>
+      <div class="payload">
+        <i>1</i>
+        <p>
+          Spoke to Priya. She wants the renewal quote split by site, and a call on Thursday before it
+          goes to finance.
+        </p>
+      </div>
+      <div class="meta mono">
+        <span><i>2</i> Draft 3 · a41f…9c</span>
+        <span><i>3</i> Expires in 4:32</span>
+      </div>
+      <div class="buttons">
+        <i>4</i>
+        <span>Send note</span>
+        <span>Don’t send</span>
+      </div>
+    </div>
+    <ol>
+      {
+        notes.map(([title, text], index) => (
+          <li>
+            <i>{index + 1}</i>
+            <div>
+              <b>{title}</b>
+              <p>{text}</p>
+            </div>
+          </li>
+        ))
+      }
+    </ol>
+  </div>
+</Figure>
+
+<style>
+  .wrap {
+    display: grid;
+    grid-template-columns: 1.12fr 1fr;
+    gap: 1.8em;
+    align-items: center;
+  }
+  .card-mock {
+    border: 1px solid var(--edge);
+    border-radius: 0.7em;
+    background: var(--void);
+    padding: 1.15em;
+    box-shadow: 0 10px 30px #0000001f;
+  }
+  .ask {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .payload {
+    position: relative;
+    margin: 0.9em 0;
+    padding: 0.8em 0.95em;
+    border-left: 2px solid var(--accent);
+    background: var(--surface);
+    border-radius: 0 0.4em 0.4em 0;
+  }
+  .payload p {
+    font-size: 0.96em;
+    line-height: 1.55;
+  }
+  .payload i {
+    position: absolute;
+    top: -0.7em;
+    right: -0.5em;
+  }
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4em 1.2em;
+  }
+  .buttons {
+    display: flex;
+    align-items: center;
+    gap: 0.6em;
+    margin-top: 1em;
+  }
+  .buttons span {
+    flex: 1;
+    text-align: center;
+    padding: 0.48em 0.5em;
+    border: 1px solid var(--muted);
+    border-radius: 0.45em;
+    color: var(--ink);
+    font-weight: 550;
+    white-space: nowrap;
+  }
+  i {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 1.6em;
+    height: 1.6em;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--void);
+    font: 600 0.74rem/1 var(--font-mono);
+    letter-spacing: 0;
+  }
+  ol {
+    list-style: none;
+    display: grid;
+    gap: 0.95em;
+  }
+  li {
+    display: flex;
+    gap: 0.75em;
+  }
+  li b {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  li p {
+    margin-top: 0.1em;
+    font-size: 0.95em;
+    line-height: 1.5;
+    color: var(--muted);
+  }
+  @media (max-width: 620px) {
+    .wrap {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

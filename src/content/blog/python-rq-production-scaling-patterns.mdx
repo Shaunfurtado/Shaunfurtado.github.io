@@ -1,7 +1,7 @@
 ---
-title: Python RQ for Long-Running Work — Keep the Queue Dumb, Put the Guarantees in SQL
-description: RQ promises very little, which is exactly why it works for long agent runs. Put intent in the database, reconcile instead of retrying, keep child work from starving parents, and be honest that cron isn't exactly-once.
-pubDate: '2026-10-27'
+title: Running ten-minute jobs on Python RQ
+description: "RQ is small enough to read in an afternoon. Here’s what I’d change before trusting it with work that takes minutes: timeouts, heartbeats, child jobs and shutdowns."
+pubDate: '2026-09-16'
 tags:
 - python
 - redis
@@ -11,116 +11,75 @@ tags:
 author: Shaun Furtado
 draft: false
 canonicalURL: https://shaunfurtado.is-a.dev/blog/python-rq-production-scaling-patterns/
-seoTitle: 'Python RQ in Production: Durable Intent, Reconcilers, and Fair Queues'
+seoTitle: 'Python RQ in production: long jobs, heartbeats and deadlocks'
 series: Systems in Practice
 articleId: 5
 ---
-import ArticleDiagram from '/src/components/ArticleDiagram.astro';
+import FullHouse from '/src/components/figures/FullHouse.astro';
 
-RQ is easy to underestimate. It's Redis lists, a job hash, and a worker loop. There's no workflow engine, no durable timers, no exactly-once anything. For a lot of teams that reads as "fine for sending emails, not for real work".
+I like [RQ](https://python-rq.org/) because I can hold all of it in my head. A job is a Python function and some arguments, sitting in Redis. A worker takes one, runs it, and takes the next. When something odd happens you can open the source, and by the evening you'll have read most of it.
 
-I think it's the other way round for one class of system: self-hosted software that a small team has to operate, where Redis is already in the stack and the person on call might not be a distributed-systems specialist. A queue you can explain on a whiteboard in two minutes is a real operational advantage. The catch is that RQ gives you very few guarantees, so the ones you need have to live somewhere else. In my experience the right place is your SQL database.
+It was designed for the kind of job that resizes an image. Point it at work that runs for ten minutes, such as an agent, a big import or a report that reads forty documents, and several sensible defaults turn into surprises. None of them is hard to fix once you know it's there.
 
-This post is about long-running jobs — agent runs that take minutes, call paid APIs, and sometimes have side effects — and the patterns I'd use to run them on RQ without lying to anyone about what happened.
+## Three minutes and out
 
-## The job should be a pointer
-
-Keep the job payload tiny. Ideally it's one id:
+The first surprise arrives after 180 seconds, when RQ kills your job. That's the default timeout. It's a good default for thumbnails, and nothing in your code mentions it, so the error looks as if it came from nowhere.
 
 ```python
+run_id = create_run(question)  # committed to the database first
+
 queue.enqueue(
-    "runs.execute",
+    execute_run,
     run_id,
-    job_id=f"run-{run_id}",   # deterministic
-    result_ttl=86_400,
-    failure_ttl=86_400,
+    job_id=f"run-{run_id}",
+    job_timeout=-1,  # no limit here; the run has its own deadline
 )
 ```
 
-Everything the job needs — the user's request, the configuration, the permissions it runs under — lives in a database row. Two things follow from that. You never have to worry about pickling an object graph or about a stale snapshot of the user's settings riding along in Redis. And the database becomes the place where you can answer "what was this run supposed to do?" without trusting Redis to still have it.
+A timeout of -1 means no limit. That's only responsible if something else is keeping time, so give the run a deadline of its own that it checks between steps. Then it can stop cleanly and explain itself, where RQ could only pull the plug.
 
-Order matters here. Write the intent first, commit, close the session, *then* enqueue:
+## The queue is a hint
 
-```python
-with session_scope() as db:
-    run = Run(id=run_id, status="admitted", lane=lane_for(request))
-    db.add(run)
-# transaction committed and connection returned before any Redis I/O
-queue_for(run.lane).enqueue("runs.execute", run_id, job_id=f"run-{run_id}")
-```
+Look at what goes into the job above. One ID. The question, the user, the settings and the results all live in the database, and that row was committed before Redis heard anything about it.
 
-If Redis is down at that moment, the run is still admitted. Something can enqueue it later. If you do it the other way round — enqueue, then write the row — you can end up with a job pointing at a run that doesn't exist. And if you hold a database transaction open while talking to Redis, a slow Redis turns into a slow database.
+This matters because the two can disagree. Your process might die after saving the row and before adding the job. Redis might restart and lose a few seconds of writes. If the queue is the only place that knew about the work, the work is gone, and all you have is a user asking where their report went.
 
-## Reconcile instead of retrying
+With the row saved first, a small sweep every minute can look for runs that should be queued and aren't, and add them again. Using the run's ID as the job's ID means it's fine if the sweep is sometimes wrong. And since a job can now arrive twice, the first thing it does is claim the row in the database. If someone already owns it, it goes home. I wrote about [that part](/blog/architecting-deterministic-infrastructure/) separately.
 
-I'd leave RQ's `Retry` off for this kind of job, and probably its timeout too.
+## Fork, or stay warm?
 
-RQ's retry knows the job failed. It doesn't know *why*, and for agent runs the why decides everything. A provider rate limit wants a short backoff. A quota error wants no retry at all and a clear message. A malformed tool call wants a corrected prompt, not a replay. That logic belongs in the code that makes the model calls, which can classify failures properly.
+RQ's normal worker forks a child process for every job. A crash takes out the child and leaves the worker standing, and any memory the job leaked goes back to the system. For long jobs that's almost always what you want.
 
-Timeouts are similar. RQ's death penalty kills the job wherever it is, including halfway through a paid call or a write. I'd rather enforce an absolute deadline inside the run, at points where stopping is safe, and make sure that deadline never slides forward when someone extends a job.
+The cost is startup. If your application takes six seconds to import, every job pays some of that, and sharing open database connections across a fork is its own small horror. So people move to `SimpleWorker`, which runs the job in the same process.
 
-What replaces RQ's retry is a reconciler: a loop that compares what the database says should be running with what Redis actually has.
+Read the documentation's warning before you do. RQ tells the world a worker is alive by writing a heartbeat, and `SimpleWorker` doesn't write one while a job is running. To everything watching, a worker nine minutes into a ten-minute job is indistinguishable from a dead one.
 
-```python
-def ensure_queued(run_id: str) -> None:
-    job = Job.fetch_or_none(f"run-{run_id}")
-    if job is None:
-        enqueue(run_id)
-    elif job.get_status() in {"failed", "finished", "stopped"}:
-        job.delete()
-        enqueue(run_id)
-    elif job.get_status() == "queued" and redis.lpos(queue.key, job.id) is None:
-        queue.enqueue_job(job)   # the hash says queued, the list disagrees
-```
+You can add a heartbeat thread. If you do, stop the thread and wait for it to finish *before* the worker cleans up after the job. Otherwise one last beat can arrive late and recreate the record that was just deleted, and you'll have a ghost worker that's always busy with a job that ended yesterday.
 
-That last branch handles a case that sounds impossible until you see it: the job hash says `queued`, but the id isn't in the list any more — a crash between two Redis operations, or a manual cleanup that removed one and not the other. Because the job id is deterministic, running the reconciler twice does no harm.
+## The jam
 
-Add fencing to the run itself. Give each attempt an id and an epoch, and have the worker claim the run with a compare-and-swap in SQL. A worker that lost its claim can still be running — paused by GC, stuck on a slow network call — and it must not be able to write a result for an attempt that has moved on.
+This one is my favorite, because every line of code involved is correct.
 
-## SimpleWorker, one process per worker
+A job splits its work into smaller jobs, puts them on the queue, and waits for them. With one job running it's lovely. With eight jobs on eight workers, all eight are waiting for children, and there's no worker left to run a child.
 
-RQ's default `Worker` forks a child per job. For short jobs that's a nice isolation story. For long jobs with heavy imports, it's expensive, and forking after you've opened database pools is a well-known way to get two processes sharing one connection.
+<FullHouse />
 
-The arrangement I like is `SimpleWorker` (no fork per job) inside processes you spawn yourself, from a small parent that decides how many to run. Each process owns its pools for its entire life. Have each one import its heavy dependencies — model SDKs, tool registries — *before* it registers with RQ. A worker that's registered should be ready to work, not about to spend five seconds importing.
+Nothing crashes. The CPU is idle and memory is fine. The queue simply stops. It also never happens in testing, where you'd have to start eight at once to see it.
 
-Two heartbeats are worth separating: one that says "this worker is alive and listening", and one that says "this job is still making progress". A worker can be alive with a wedged job, and the two signals lead to different actions.
+Keep a few workers that only take child jobs. The parents can fill everything else, and the children still get through. Adding more general workers doesn't fix it. It just means you need a busier day.
 
-## Don't let children starve their parents
+## Letting go
 
-If runs can delegate — a parent run that enqueues child runs and waits for them — you have a deadlock waiting for load.
+On the first SIGTERM, an RQ worker finishes its current job and exits. On the second, it stops right away. Docker sends one SIGTERM, waits ten seconds, and then kills the container outright, so a ten-minute job loses unless you raise `stop_grace_period`.
 
-Here's how it happens. Parents and children have separate queues, which is sensible. Then someone enables work stealing so idle workers can help with other queues, also sensible. Under load, child workers pick up parent jobs. Those parents enqueue children and wait, holding their worker. Eventually every worker holds a parent waiting on a child, and no worker is free to run a child.
+For very long jobs I'd rather not wait at all. Start new workers beside the old ones, tell the old ones to take nothing new, and remove each as it empties.
 
-The fix is a one-line rule: workers that serve the child queue only ever serve the child queue. Steal in other directions if you want, but never lend child capacity to parents.
+That creates a subtler problem. If a job is marked for a particular version of your code and the last worker of that version has gone, it'll sit there politely forever. Something has to move these orphans to a queue that's still being served. Only move a job nobody has started, and make the removal your proof. If you ask Redis to remove the job from the old list and it says it removed one, the job was still waiting and it's yours to move. If it says zero, a worker got there first.
 
-Fairness is the other queue-level problem. RQ is FIFO, so one user submitting thirty runs puts everyone else behind them. You can reorder pending jobs round-robin by user inside a `WATCH`/`MULTI` transaction: read the list, compute the new order, and write it back only if nobody touched the list in between. If the transaction aborts, try again on the next pass. Never overwrite a job someone else just accepted.
+## Upgrades
 
-<ArticleDiagram stem="05-python-rq-production-scaling-patterns" alt="Fig. 1 — Intent is committed to SQL before Redis sees the job. Workers claim runs with a fenced compare-and-swap, and a reconciler re-enqueues anything the database expects but Redis has lost." />
+RQ stores its bookkeeping in Redis, and major versions change the format. Any script of yours that reads those keys, like "is this worker idle?" before a deploy, depends on library internals whether you meant it to or not. Read the changelog with that in mind. Don't let two major versions share a queue. Drain, upgrade, continue.
 
-## Pin work to the code that accepted it
+## Would I pick it again?
 
-One more subtle problem shows up during deploys. A run is admitted under version N of your code. Halfway through a rolling deploy, a version N+1 worker picks it up and reads its stored state with slightly different assumptions.
-
-You can avoid that by putting a build identifier in the queue name, so version N's runs are only consumed by version N's workers. It works, but it creates a new failure: a run admitted just before a deploy, on a queue that no worker serves any more, waiting forever. And if turns within a conversation run in order, it blocks everything behind it too.
-
-So the reconciler needs one more job. For runs that *never started*, if no worker with a recent heartbeat is listening on their queue, move them to the current build's queue and stamp them with the current build. Never move a run that has started. That one should stop and wait for a person to decide.
-
-## Cron isn't exactly-once, and it should say so
-
-For scheduled work I'd skip `rq-scheduler` and use the database. A short Redis lease can decide which process bothers to look for due work, but the database decides who owns a row:
-
-```sql
-UPDATE schedules
-   SET next_fire_at = :next, owner = :me, lease_until = :lease
- WHERE id = :id AND next_fire_at = :due AND owner IS NOT DISTINCT FROM :prev_owner;
-```
-
-Advance the schedule and insert an occurrence row in the same commit. Then move the occurrence through states: claimed, dispatching, then ok, error, or skipped. If one sits in `dispatching` longer than it plausibly could, mark it `unknown`. Don't replay it. You don't know whether the side effect happened, and replaying something like "send the alert" twice is often worse than a visible gap.
-
-Write that limit down in the code: this isn't exactly-once delivery. Then if someone edits a schedule after an occurrence was claimed, skip the stale occurrence instead of running yesterday's claim with today's configuration.
-
-## When to stop using RQ
-
-None of this is RQ's fault, and it isn't really a criticism of RQ. It does what it promises, which isn't much. Every pattern above is about writing your real assumptions into SQL where you can check them.
-
-There's a point where that becomes a workflow engine in disguise. If you need durable timers measured in days, sagas with compensation steps, or many-step workflows that resume halfway through, use something built for that. But for "run this long job once, tell me honestly if you couldn't", RQ plus a database and a reconciler is plenty, and it's much easier to debug at 2 a.m. The [RQ docs on workers](https://python-rq.org/docs/workers/) are short enough to read in full, which is part of the appeal.
+For this, yes. When jobs are independent and the real state lives in SQL, RQ has very little left to get wrong. If your work is a long chain of steps that each need their own retries, timers and signals, look at [Temporal](https://temporal.io/) or something in that family, because you'll otherwise end up building a worse one out of the pieces above. I say that as someone who enjoys building it.

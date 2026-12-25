@@ -1,7 +1,7 @@
 ---
-title: 'Hundreds of Tools, One Agent: Visibility, Routing, and Permission Are Three Problems'
-description: How I'd structure tool exposure for an agent with a very large catalogue — permission filtering before anything else, stable route profiles, on-demand loading as an escape hatch, a guard on every call, and why loading fewer tools can cost more.
-pubDate: '2026-12-08'
+title: What to do when your agent has two hundred tools
+description: Send them all, let the model search, or let it write code that calls them. What each one costs, including a comparison where tokens fell and the bill didn’t.
+pubDate: '2026-11-25'
 tags:
 - ai-agents
 - llm
@@ -11,101 +11,80 @@ tags:
 author: Shaun Furtado
 draft: false
 canonicalURL: https://shaunfurtado.is-a.dev/blog/skills-adaptive-tool-visibility-agent-authorization/
-seoTitle: 'Tool Visibility for AI Agents: Routes, Loading, and Permissions'
+seoTitle: 'Agents with hundreds of tools: search, permissions and code mode'
 series: Systems in Practice
 articleId: 11
 ---
-import ArticleDiagram from '/src/components/ArticleDiagram.astro';
+import ToolGrid from '/src/components/figures/ToolGrid.astro';
+import SameBill from '/src/components/figures/SameBill.astro';
 
-Agent tool catalogues grow faster than anyone plans for. You start with a dozen functions. Then come broker reads, a canvas editor, a browser, a code sandbox, alert builders, a couple of MCP servers with thirty operations each, a client-specific integration, and some calculators someone wrote last week. Suddenly the model has hundreds of options, and every request carries tens of kilobytes of schemas before the user's question appears.
+An agent with ten tools is easy. You describe them, the model picks one, and it usually picks well. Then someone connects a calendar, a CRM, a document store and a couple of internal services, and now there are two hundred. Every request carries two hundred descriptions before it gets to the question.
 
-There are two obvious responses: send everything, or send a few and let the model ask for more. Neither is right on its own. I find it clearer to treat tool exposure as three separate problems — what exists for this user, what's attached to this request, and what's allowed when a call actually happens — and to keep them in separate code.
+Anthropic's engineers [put numbers on this](https://www.anthropic.com/engineering/advanced-tool-use). Five ordinary MCP servers came to 58 tools and about 55,000 tokens of definitions. Their [documentation](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool) also says a model's choice of tool starts to slip somewhere past thirty to fifty of them.
 
-## Permission decides what exists
+There are three broad answers. Send fewer tools, let the model look them up, or let it write code that calls them. I've changed my mind about these more than once, mostly because they turned out to be answers to different questions.
 
-Before any routing or relevance logic, filter the catalogue by the user's role. A tool the user can't use should be removed before the model sees it and before any discovery mechanism can find it. If it's searchable but not callable, the model will try to call it, fail, and either apologise or improvise a workaround.
+## First, decide what exists
 
-A simple and readable scheme is to derive required permissions from a tool's family:
+Before any of that, take away what this person isn't allowed to use. A tool that can be found but not called is a small trap. The model finds it, calls it, gets refused, and starts improvising.
 
-```python
-FAMILY_PERMISSIONS = {
-    "web":     {"research.web"},
-    "sandbox": {"analysis.code"},
-    "broker":  {"market.view", "account.read"},
-    "alerts":  {"alerts.write"},
-    "delegate": {"research.delegate"},
-}
+<ToolGrid />
 
-def required(tool_name: str) -> set[str]:
-    family = tool_name.split("_", 1)[0]
-    return {"chat"} | FAMILY_PERMISSIONS.get(family, set())
-```
+Hiding a tool saves tokens and avoids confusion. It doesn't protect anything. The check that protects you runs when the tool does. It looks at the arguments, and then at what came back, because access can change halfway through a conversation and a broad search can return a record that nobody asked for by name.
 
-It's easy to audit, because the whole policy fits on one screen. Its weakness is just as obvious: a new tool has to be named into the right family, or it silently gets the minimum permission. That's a review rule, and it's worth adding a test that fails when a tool's family isn't in the table.
+Give that check a default that refuses. If you map tool names to permissions in a table, sooner or later it'll meet a tool nobody added. When the lookup shrugs and says "nothing special needed", you've just released that tool to everyone. Map unknown names to a permission that no one holds, administrators included. Somebody will complain within the hour, which is exactly what you want.
 
-It also helps to tell the model, briefly, what this user can't do, with an instruction not to promise, simulate, or work around those capabilities. Otherwise a model without a publishing tool will cheerfully describe having published something.
+## Letting the model search
 
-## A route picks a stable profile
+With tool search, the model starts with a short list and a way to look up the rest. When you have a very large catalog and most requests touch a tiny corner of it, this is a good deal.
 
-Most requests fall into a small number of shapes: a simple question, a market read, building an alert, inspecting something saved, browsing, building an artefact, editing a workspace, deep research. Classify each request into one of those routes and attach a fixed set of tools for it, plus a small stable core every parent run gets: asking the user a question, presenting a structured block, listing and loading procedures, searching history, and planning.
+It does have a price. Each lookup is another trip to the model, and each trip carries the whole conversation. In one side-by-side run on identical inputs, the version that loaded tools on demand sent about a quarter less schema with each request. It also needed four model calls where the other needed two, and ended up reading slightly more in total. That's one task and proves nothing by itself, but it's a cheap experiment to repeat on yours.
 
-Routes should add, not replace. On top of the route's own tools, attach the tools a loaded procedure suggests, lexically related tools above a similarity floor, and anything the user referred to by name. If you include an MCP server's tools, I'd include its whole catalogue rather than a hand-picked subset. Partial catalogues from a server confuse models more than they help, because the operations reference each other.
+If you can guess the kind of task from the question, attaching a sensible set of tools up front is hard to beat. Keep search for when the guess is wrong.
 
-Routes go wrong in boring ways, and the fixes are boring too. "Looks good, turn it on" after building an alert sounds like small talk, and a classifier will happily route it to a tool-less simple chat. The agent then spends the next turn rediscovering the tools it just had. Keep an active task's route sticky across short follow-ups. Similarly, "include their earnings as well" after an answer-only question needs market tools. If you have to pick a default for ambiguous follow-ups, pick the one that can do work.
+## Letting the model write the loop
 
-Record what was attached and why on every run. When an answer is wrong, "the model never had the right tool" is a common cause and an easy one to check, but only if you logged it.
+Now ask the agent which of ten suppliers deliver late most often. With ordinary tool calls it asks for the first supplier's orders, reads them, asks for the second, reads those, and carries on. By the tenth, the conversation is full of order records, and the model has mostly been employed as a clipboard.
 
-## Loading on demand is an escape hatch
-
-When a route doesn't have what's needed, the agent should be able to search the user's permitted inventory and load a few tools. Anthropic describes a version of this as a tool search tool in its [advanced tool use](https://www.anthropic.com/engineering/advanced-tool-use) write-up. The design details that matter:
-
-- Search returns a few results with short summaries, not full schemas.
-- Load takes a small number of exact names and is all-or-nothing.
-- The inventory is fixed for the run and versioned, so a load against a stale version fails clearly.
-- Loaded tools attach on the next model step and are *appended* to the list, never re-sorted (see [the prompt caching post](/blog/prompt-caching-ai-agents-prefix-cache-hit-rate/) for why order matters).
-- Loaded names are saved with the run, so a resumed run gets the same tools back.
+Give it a typed module and somewhere [safe to run code](/blog/ai-code-sandboxes-docker-security-boundary/), and it can write this:
 
 ```python
-def load_tools(names: list[str]) -> dict:
-    if len(names) > 8 or any(n not in run_inventory for n in names):
-        return {"error": "unavailable", "retry": False,
-                "note": "Not in this run's permitted inventory."}
-    attach_next_step(names)
-    return {"note": "Available on the next step. Nothing was executed."}
+from tools import get_orders
+
+late = {}
+for supplier in suppliers:
+    orders = get_orders(supplier=supplier, days=90)
+    late[supplier] = sum(order["days_late"] > 0 for order in orders)
+
+print(sorted(late.items(), key=lambda item: -item[1])[:3])
 ```
 
-Say "nothing was executed" explicitly. Models sometimes believe that loading a tool did the thing.
+Ten lookups, one trip to the model, one line back. Cloudflare named this [Code Mode](https://blog.cloudflare.com/code-mode/), and I like their reasoning: models have read an enormous amount of real code and very few tool calls, so let them do the thing they've practiced.
 
-<ArticleDiagram stem="11-skills-adaptive-tool-visibility-agent-authorization" alt="Fig. 1 — Permissions filter the catalogue into a per-run inventory. A route picks a stable profile, and the model can load more from that same inventory. Every call passes a guard that re-checks permissions on the arguments and again on the output." />
+The calls still run outside the sandbox, through the same permission checks as before, using credentials the script never sees. Anything that writes, or needs a person to agree, should stay an ordinary tool call where it's visible and can be stopped.
 
-## A guard on every call
+## Fewer tokens, same bill
 
-None of the above grants anything. Visibility is a convenience. Every tool should be wrapped in a guard that re-reads the user's permissions fresh — no long-lived permission cache — before running. If the user's access changed since the tools were attached, the call is refused. The guard checks resource ownership and any information-barrier rules on what's being read, and whether the arguments mention something the user is restricted from.
+This is the part I didn't expect.
 
-Then it checks the *output*. A broad search can return a restricted company without anyone having named it. If a desk is walled off from a security, the result should be refused before the model sees it.
+<SameBill />
 
-```python
-async def guarded(call):
-    if (refusal := policy.check_args(call)):
-        return refusal
-    result = await call.run()
-    return policy.check_output(call, result) or result
-```
+Tool definitions shrank by 60 percent and total input by almost a quarter. The cost went up slightly.
 
-Procedures and tool loading only decide what's convenient to reach. Neither should ever widen access.
+It makes sense once you remember [prompt caching](/blog/prompt-caching-ai-agents-prefix-cache-hit-rate/). Tool definitions sit at the front of every request and hardly ever change, so they're nearly always cached and cost a fraction of the normal price. That's what the scripts got rid of. What they added was new text: the program itself, billed as output, and another one whenever the first had a bug. In blind grading, the answers were about level in one round, with the scripts slightly ahead in another.
 
-## Procedures are versioned text, so review them
+I still think the approach is worth having. On wide questions, the kind with ten lookups and a sort, scripts won easily. On a single lookup they were overhead. For long documents that someone has to read, they were the wrong tool altogether. An average hides all of that, and a chart of token counts would have told me I'd saved a quarter of the money.
 
-Reusable procedures — "skills", in some frameworks — are markdown with a description of when to use them and when not to, a version, suggested tools, and trigger phrases. Keep the catalogue of names and descriptions small in the prompt, cap each loaded body, and limit how many load automatically. Append loaded bodies at the end of the model input, after the conversation, so they don't disturb the cached prefix.
+## A program is a different reader
 
-Treat changes to them like code. A model asked to draft an improvement should produce an inactive proposal, never an active change. If you allow some revisions to apply automatically, restrict that to methodology text — never tool suggestions, triggers, or delegation settings — and bind the approval to a fingerprint of the exact revision and its test outputs, so editing it afterwards voids the approval.
+The oddest bugs come from tools that were polished for a model and are now being called by code.
 
-## When loading less costs more
+Take the common trick of trimming a long result to a couple of thousand characters with a note that says so. A model copes. A program calls `json.loads` on it and dies at character 2,001. Or the helpful message a tool gives when asked the same thing twice, "you already have this, see above". That saves a model some reading. To a script it's a string where a list should be.
 
-The natural next step is to make deferred loading the default: attach a small core and let the agent load the rest. It's worth measuring before you do.
+Then there's nothing. If a search with no matches raises an error, the script stops, the model writes a new script, and that one stops too. No matches is an answer. A tool needs three clearly different ways to reply: it failed, it worked and found nothing, or it worked and there's something you should know about the result.
 
-Deferred loading definitely shrinks the schema bytes per request. But each discovery and load is another model round trip, and each round trip resends the whole prefix. In a paired comparison on identical frozen inputs, you can easily see the deferred strategy use fewer schema bytes per call and *more* total input per task, plus more latency, because it needed extra calls to find what a full route profile would have attached up front. If tool loading also disturbs the cached prefix, it gets worse again.
+## Where that leaves me
 
-My conclusion: attach a full, stable profile for the route, and keep on-demand loading as the escape hatch, not the main path. Embedding-based tool retrieval has a similar catch. If your workers are fresh processes, loading an embedding model on the first tool call of each one can cost more memory and startup time than the retrieval saves. Lexical matching over good tool descriptions gets you most of the way.
+With a couple of dozen tools, I'd attach them all and get on with something else. With hundreds, I'd filter by permission, guess the task, attach a set that fits, and keep search as the fallback. I'd offer scripting for reads that fan out, and go back to direct calls after two failed scripts, because a model debugging its own loop at your expense rarely gets better on the third try.
 
-The number to optimise is input per completed task, not bytes per request. They often move in opposite directions.
+And I'd judge all of it by the cost of a finished task. Token counts are easier to chart, and they'll happily agree with whatever you just built.

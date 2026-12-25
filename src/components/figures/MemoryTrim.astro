@@ -1,0 +1,93 @@
+---
+import Figure from '../Figure.astro';
+// First and last readings only, rounded. Lines join two readings; nothing between them was recorded here.
+const x = (minutes: number) => 62 + (minutes / 18) * 410;
+const y = (mib: number) => 222 - ((mib - 500) / 560) * 190;
+---
+
+<Figure
+  caption="One Python service, three settings. Each line joins the first and last readings from a short test, and the shaded band is the full range seen over 18 minutes."
+  alt="A chart of process memory against a 1 GiB limit. Untuned, memory rose from about 560 to 810 MiB in four minutes and the process was killed soon after. With fewer malloc arenas it rose from about 580 to 900 MiB in twelve minutes. With a trim every thirty seconds it stayed between about 570 and 630 MiB for eighteen minutes."
+>
+  <svg class="draw" viewBox="0 0 500 262">
+    {
+      [600, 800].map((mib) => (
+        <g>
+          <line class="gridline" x1={x(0)} x2={x(18)} y1={y(mib)} y2={y(mib)} />
+          <text class="t-mono axis" x="54" y={y(mib) + 4} text-anchor="end">
+            {mib}
+          </text>
+        </g>
+      ))
+    }
+    <text class="t-mono axis" x={x(0)} y="14">Memory in use, MiB</text>
+    <line class="limit" x1={x(0)} x2={x(18)} y1={y(1024)} y2={y(1024)}></line>
+    <text class="t-hot small" x={x(18)} y={y(1024) - 8} text-anchor="end">1 GiB limit</text>
+
+    <rect class="band" x={x(0)} width={x(18) - x(0)} y={y(630)} height={y(570) - y(630)} rx="3"></rect>
+    <text class="t-ink label" x={x(18) - 8} y={y(630) - 9} text-anchor="end">Trimmed every 30 seconds</text>
+
+    <polyline class="series" points={`${x(0)},${y(560)} ${x(4)},${y(810)}`}></polyline>
+    <circle class="end" cx={x(4)} cy={y(810)} r="4.5"></circle>
+    <text class="label" x={x(4)} y={y(810) - 32} text-anchor="middle">Untuned</text>
+    <text class="small" x={x(4)} y={y(810) - 13} text-anchor="middle">killed soon after</text>
+
+    <polyline class="series" points={`${x(0)},${y(580)} ${x(12)},${y(900)}`}></polyline>
+    <circle class="end" cx={x(12)} cy={y(900)} r="4.5"></circle>
+    <text class="label" x={x(12) + 12} y={y(900) + 5}>Fewer arenas</text>
+
+    {
+      [0, 6, 12, 18].map((minute) => (
+        <text class="t-mono axis" x={x(minute)} y="246" text-anchor={minute === 18 ? 'end' : 'middle'}>
+          {minute === 0 ? 'start' : minute + ' min'}
+        </text>
+      ))
+    }
+  </svg>
+</Figure>
+
+<style>
+  .gridline {
+    stroke: var(--edge);
+    stroke-width: 1;
+  }
+  .limit {
+    stroke: var(--accent);
+    stroke-width: 1.5;
+    stroke-dasharray: 5 4;
+  }
+  .band {
+    fill: color-mix(in srgb, var(--ink) 30%, transparent);
+  }
+  .series {
+    fill: none;
+    stroke: var(--muted);
+    stroke-width: 2;
+    stroke-linecap: round;
+  }
+  .end {
+    fill: var(--muted);
+    stroke: var(--surface);
+    stroke-width: 2;
+  }
+  .label {
+    font-size: 13px;
+  }
+  .small {
+    font-size: 11.5px;
+  }
+  .axis {
+    font-size: 11px;
+  }
+  @media (max-width: 560px) {
+    .label {
+      font-size: 20px;
+    }
+    .small {
+      font-size: 17.5px;
+    }
+    .axis {
+      font-size: 16.5px;
+    }
+  }
+</style>
