@@ -1,14 +1,19 @@
 ---
 import Layout from '../../components/Layout.astro';
 import Icon from '../../components/Icon.astro';
-import ProjectLogo from '../../components/ProjectLogo.astro';
+import FeedReplay from '../../components/figures/FeedReplay.astro';
+import RequestTrace from '../../components/figures/RequestTrace.astro';
+import VoiceTurns from '../../components/figures/VoiceTurns.astro';
 import StreamDemo from '../../components/StreamDemo.astro';
 import { work } from '../../work';
 import { publishedPosts } from '../../posts';
 export function getStaticPaths() {
-  return work.map((project) => ({ params: { project: project.slug }, props: { project } }));
+  return work.map((project, i) => ({
+    params: { project: project.slug },
+    props: { project, next: work[(i + 1) % work.length] },
+  }));
 }
-const { project } = Astro.props;
+const { project, next } = Astro.props;
 const related = (await publishedPosts()).find((post) => post.id === project.related);
 ---
 
@@ -18,32 +23,55 @@ const related = (await publishedPosts()).find((post) => post.id === project.rela
       <Icon name="arrow-left" />
       All projects
     </a>
-    <div class="project-heading">
-      <ProjectLogo project={project} />
-      <h1>{project.title}</h1>
-    </div>
+    <h1>{project.title}</h1>
     <p class="lede">{project.intro}</p>
-    {project.url && (
-      <a class="link" href={project.url}>
-        <Icon name="github" />
-        View on GitHub
-        <Icon name="arrow-up-right" />
-      </a>
-    )}
+    <dl class="facts">
+      <div>
+        <dt>Role</dt>
+        <dd>{project.role}</dd>
+      </div>
+      <div>
+        <dt>Built with</dt>
+        <dd>{project.stack}</dd>
+      </div>
+      {project.url && (
+        <div>
+          <dt>Code</dt>
+          <dd>
+            <a class="link" href={project.url}>
+              GitHub <Icon name="arrow-up-right" />
+            </a>
+          </dd>
+        </div>
+      )}
+    </dl>
+    {project.slug === 'ananta-market-stack' && <RequestTrace />}
+    {project.slug === 'real-time-market-feeds' && <FeedReplay />}
+    {project.slug === 'research-chat' && <StreamDemo />}
+    {project.slug === 'voice-agent' && <VoiceTurns />}
     {project.sections.map(([heading, text]) => (
       <section>
         <h2>{heading}</h2>
         <p>{text}</p>
       </section>
     ))}
-    {project.slug === 'myuki-chat' && <StreamDemo />}
-    {related && (
-      <section>
-        <h2>Related writing</h2>
+    <nav class="onward" aria-label="Continue">
+      {related && (
         <a class="row" href={`/blog/${related.id}/`}>
-          {related.data.title} <Icon name="arrow-up-right" />
+          <span>
+            <small>Related writing</small>
+            {related.data.title}
+          </span>
+          <Icon name="arrow-up-right" />
         </a>
-      </section>
-    )}
+      )}
+      <a class="row" href={`/projects/${next.slug}/`}>
+        <span>
+          <small>Next project</small>
+          {next.title}
+        </span>
+        <Icon name="arrow-right" />
+      </a>
+    </nav>
   </article>
 </Layout>

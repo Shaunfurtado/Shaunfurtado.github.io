@@ -1,36 +1,27 @@
 ---
-import type { work } from '../work';
-import Icon from './Icon.astro';
-import ProjectLogo from './ProjectLogo.astro';
+import type { Project } from '../work';
+import ProjectArt from './ProjectArt.astro';
 interface Props {
-  items: typeof work;
+  items: Project[];
   heading?: 'h2' | 'h3';
+  /** One project per row with its drawing alongside, for the full list. */
+  rows?: boolean;
 }
-const { items, heading: Heading = 'h2' } = Astro.props;
+const { items, heading: Heading = 'h2', rows = false } = Astro.props;
 ---
 
-<ul class="cards">
-  {items.map((project) => (
+<ul class:list={['projects', { rows }]}>
+  {items.map(({ slug, title, summary, stack }) => (
     <li>
-      <a class="card" href={`/projects/${project.slug}/`}>
-        <div class="card-main">
-          <ProjectLogo project={project} />
-          <div>
-            <div class="card-title">
-              <Heading>{project.title}</Heading>
-              <Icon name="arrow-up-right" size={23} />
-            </div>
-            <p>{project.summary}</p>
-          </div>
-        </div>
-        <ul class="stack">
-          {project.stack.map(([icon, label]) => (
-            <li>
-              <Icon name={icon} />
-              {label}
-            </li>
-          ))}
-        </ul>
+      <a class="project" href={`/projects/${slug}/`}>
+        <span class="project-art">
+          <ProjectArt slug={slug} />
+        </span>
+        <span class="project-text">
+          <Heading>{title}</Heading>
+          <span class="project-summary">{summary}</span>
+          {rows && <span class="project-stack">{stack}</span>}
+        </span>
       </a>
     </li>
   ))}

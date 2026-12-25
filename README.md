@@ -14,7 +14,7 @@ npm test
 npm run build
 ```
 
-Project descriptions and case studies live in `src/work.ts`. The Myuki disconnect demo runs entirely in the browser with synthetic data.
+Project descriptions and case studies live in `src/work.ts`. The project page demos run entirely in the browser with synthetic data.
 
 Essays live in `src/content/blog/`. The archive lists non-drafts when their `publishAt` date (or `pubDate` if omitted) has passed at build time. Existing direct article URLs stay available unless explicitly gated by `publishAt` or `draft`. Rebuild after a scheduled date to refresh the static lists.
 

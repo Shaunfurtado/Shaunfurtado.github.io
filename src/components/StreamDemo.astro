@@ -1,116 +1,191 @@
 ---
-import Icon from './Icon.astro';
+import Figure from './Figure.astro';
+// The finished reply is in the page itself, so it still reads without scripts.
+const pieces = [
+  'Revenue grew',
+  ' from ₹100 crore',
+  ' to ₹112 crore,',
+  ' up 12%.',
+  ' Most of that',
+  ' increase came',
+  ' from higher',
+  ' sales volume.',
+  ' Operating costs',
+  ' rose faster',
+  ' than revenue,',
+  ' so the',
+  ' operating margin',
+  ' fell from',
+  ' 18% to 16%.',
+  ' The next',
+  ' thing to check',
+  ' is whether',
+  ' those costs',
+  ' will recur.',
+];
 ---
 
-<section class="demo" id="reconnect" hidden aria-labelledby="demo-heading">
-  <h2 id="demo-heading">Try a disconnect</h2>
-  <p>
-    This browser simulation uses a sample reply. Disconnect the viewer while the reply is streaming,
-    then reconnect to catch up.
-  </p>
-  <div class="player">
-    <div class="player-top">
-      <span id="stream-status" role="status">
-        Ready
-      </span>
-      <span id="progress">0 / 0 chunks</span>
+<div id="reconnect">
+  <Figure
+    caption="Ask, leave before it finishes, then come back. The question, the reply and the numbers are made up."
+  >
+    <div data-run>
+      <p class="mono">On the server</p>
+      <div class="lane" data-server>
+        {pieces.map(() => (
+          <i class="done" />
+        ))}
+      </div>
+      <p class="mono second">In your tab</p>
+      <div class="tab" data-tab>
+        <div class="lane">
+          {pieces.map(() => (
+            <i class="done" />
+          ))}
+        </div>
+        <p class="ask">What changed in the latest report?</p>
+        <p class="reply" data-reply>
+          {pieces.map((piece) => (
+            <span>{piece}</span>
+          ))}
+        </p>
+      </div>
+      <p class="note" role="status" data-note>The reply, start to finish.</p>
+      <div class="bar" hidden data-controls>
+        <button type="button" class="primary" data-main>Ask</button>
+      </div>
     </div>
-    <progress value="0" aria-label="Chunks generated"></progress>
-    <p class="sample" aria-live="off">
-      What changed in the latest report?
-    </p>
-    <p class="buffer">Start the reply, then try disconnecting.</p>
-    <div class="controls">
-      <button class="primary" type="button" id="stream-run">
-        <Icon name="player-play" size={19} /> <span>Start reply</span>
-      </button>
-      <button type="button" id="stream-link" disabled>
-        Disconnect
-      </button>
-    </div>
-  </div>
-</section>
-<script>
-  const demo = document.querySelector<HTMLElement>('#reconnect')!;
-  const reply = demo.querySelector<HTMLElement>('.buffer')!;
-  const status = demo.querySelector<HTMLElement>('#stream-status')!;
-  const count = demo.querySelector<HTMLElement>('#progress')!;
-  const bar = demo.querySelector('progress')!;
-  const start = demo.querySelector<HTMLButtonElement>('#stream-run')!;
-  const toggle = demo.querySelector<HTMLButtonElement>('#stream-link')!;
-  const chunks = [
-    'Revenue grew',
-    ' from ₹100 crore',
-    ' to ₹112 crore,',
-    ' up 12%.',
-    ' Most of that',
-    ' increase came',
-    ' from higher',
-    ' sales volume.',
-    ' Operating costs',
-    ' rose faster',
-    ' than revenue,',
-    ' so the',
-    ' operating margin',
-    ' fell from',
-    ' 18% to 16%.',
-    ' The next',
-    ' thing to check',
-    ' is whether',
-    ' those costs',
-    ' will recur.',
-  ];
-  let generated = 0;
-  let seen = 0;
-  let connected = true;
-  let recovered = 0;
-  let timer: number;
-  bar.max = chunks.length;
-  function update() {
-    if (connected) {
-      reply.textContent += chunks.slice(seen, generated).join('');
-      seen = generated;
-    }
-    bar.value = generated;
-    count.textContent = generated + ' / ' + chunks.length + ' chunks';
-    toggle.textContent = connected ? 'Disconnect' : 'Reconnect';
-    const complete = generated === chunks.length;
-    toggle.disabled = connected && complete;
-    start.disabled = !connected || !complete;
-    const nextStatus = !connected
-      ? 'Offline · reply buffered'
-      : complete
-        ? 'Reply complete' + (recovered ? ' · ' + recovered + ' recovered' : '')
-        : 'Streaming';
-    if (status.textContent !== nextStatus) status.textContent = nextStatus;
-    if (complete) clearInterval(timer);
+  </Figure>
+</div>
+
+<style>
+  .lane {
+    display: grid;
+    grid-template-columns: repeat(20, 1fr);
+    gap: 3px;
+    margin-top: 0.55em;
   }
-  start.onclick = () => {
-    generated = 1;
-    seen = 0;
-    recovered = 0;
-    reply.textContent = '';
-    start.querySelector('span')!.textContent = 'Replay';
-    timer = window.setInterval(() => {
-      generated++;
-      update();
-    }, 580);
-    update();
-  };
-  toggle.onclick = () => {
-    connected = !connected;
-    const missed = generated - seen;
-    if (connected) recovered += missed;
-    update();
-    if (connected && missed)
-      status.textContent =
-        'Recovered ' +
-        missed +
-        ' chunk' +
-        (missed === 1 ? '' : 's') +
-        (generated === chunks.length ? ' · complete' : '');
-  };
-  count.textContent = '0 / ' + chunks.length + ' chunks';
-  demo.hidden = false;
-  if (location.hash === '#reconnect') demo.scrollIntoView();
+  .lane i {
+    height: 24px;
+    border-radius: 4px;
+    border: 1px dashed var(--edge);
+  }
+  .lane i.done {
+    border: 0;
+    background: color-mix(in srgb, var(--muted) 55%, transparent);
+  }
+  .tab .lane i.done {
+    background: var(--ink);
+  }
+  .tab .lane i.caught {
+    background: var(--accent);
+  }
+  .second {
+    margin-top: 1.4em;
+  }
+  .tab.closed {
+    opacity: 0.4;
+  }
+  .ask {
+    margin-top: 1.3em;
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .reply {
+    min-height: 6em;
+    margin-top: 0.35em;
+    font-size: 1.06em;
+    line-height: 1.6;
+  }
+  .reply .caught {
+    color: var(--accent);
+  }
+  .note {
+    margin-top: 0.8em;
+    min-height: 1.5em;
+    color: var(--ink);
+  }
+  .bar {
+    margin-top: 1em;
+  }
+  @media (max-width: 560px) {
+    .reply {
+      min-height: 9.8em;
+    }
+    .note {
+      min-height: 2.9em;
+    }
+  }
+</style>
+
+<script>
+  for (const root of document.querySelectorAll<HTMLElement>('[data-run]')) {
+    const find = <T extends HTMLElement>(name: string) =>
+      root.querySelector<T>('[data-' + name + ']')!;
+    const tab = find('tab');
+    const note = find('note');
+    const main = find<HTMLButtonElement>('main');
+    const written = [...find('server').children];
+    const shown = [...tab.querySelector('.lane')!.children];
+    const words = [...find('reply').children] as HTMLElement[];
+    const total = words.length;
+    let made = 0;
+    let read = 0;
+    let caughtFrom = 0;
+    let caughtTo = 0;
+    let here = true;
+    let timer = 0;
+
+    function draw(message: string) {
+      written.forEach((cell, i) => cell.classList.toggle('done', i < made));
+      shown.forEach((cell, i) => cell.classList.toggle('done', i < read));
+      for (const row of [shown, words])
+        row.forEach((cell, i) => cell.classList.toggle('caught', i >= caughtFrom && i < caughtTo));
+      words.forEach((word, i) => (word.hidden = i >= read));
+      tab.classList.toggle('closed', !here);
+      if (note.textContent !== message) note.textContent = message;
+      main.textContent = !here ? 'Come back' : made === 0 ? 'Ask' : made < total ? 'Leave' : 'Ask again';
+    }
+    function step() {
+      made++;
+      if (here) read = made;
+      if (made === total) clearInterval(timer);
+      draw(
+        here
+          ? made < total
+            ? 'Each piece is saved on the server first, then shown to you.'
+            : 'Done.'
+          : made < total
+            ? 'You’ve gone. The reply carries on without you.'
+            : 'The reply is finished and waiting for you.',
+      );
+    }
+    main.onclick = () => {
+      if (here && (made === 0 || made === total)) {
+        made = read = caughtFrom = caughtTo = 0;
+        clearInterval(timer);
+        timer = window.setInterval(step, 520);
+        step();
+        return;
+      }
+      here = !here;
+      if (!here) {
+        caughtFrom = caughtTo = 0;
+        draw('You’ve gone. The reply carries on without you.');
+        return;
+      }
+      caughtFrom = read;
+      caughtTo = read = made;
+      const missed = caughtTo - caughtFrom;
+      draw(
+        missed
+          ? 'Your tab said where it stopped and got the ' +
+              (missed === 1 ? 'piece' : missed + ' pieces') +
+              ' it missed.'
+          : 'You were back before anything new was written.',
+      );
+    };
+    find('controls').hidden = false;
+    draw('Nothing asked yet.');
+  }
 </script>

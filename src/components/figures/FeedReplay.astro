@@ -1,0 +1,260 @@
+---
+import Figure from '../Figure.astro';
+---
+
+<Figure
+  caption="Disconnect, wait a moment and come back. If you’re gone for more than six updates, the feed stops replaying and sends the current list. The companies and their news are made up."
+>
+  <div data-feed>
+    <p class="mono">The feed</p>
+    <div class="strip" data-strip>
+      {[101, 102, 103, 104, 105, 106].map((n) => <span class="seen">{n}</span>)}
+      {Array.from({ length: 6 }, () => (
+        <span />
+      ))}
+    </div>
+    <p class="mono second">What this client knows</p>
+    <ul data-list>
+      <li>
+        <b>Acorn</b>
+        <span>Results due Friday</span>
+        <i>103</i>
+      </li>
+      <li>
+        <b>Cedar</b>
+        <span>Board meets on Monday</span>
+        <i>104</i>
+      </li>
+      <li>
+        <b>Dahlia</b>
+        <span>Factory reopens in May</span>
+        <i>106</i>
+      </li>
+    </ul>
+    <p class="note" role="status" data-note>Up to date, at 106.</p>
+    <div class="bar" hidden data-controls>
+      <button type="button" class="primary" data-main>Start the feed</button>
+      <button type="button" class="quiet" data-pause hidden>Pause</button>
+    </div>
+  </div>
+</Figure>
+
+<style is:global>
+  [data-feed] .strip {
+    display: grid;
+    grid-template-columns: repeat(12, 1fr);
+    gap: 4px;
+    margin-top: 0.55em;
+  }
+  [data-feed] .strip span {
+    display: grid;
+    place-items: center;
+    height: 38px;
+    border-radius: 5px;
+    border: 1px dashed var(--edge);
+    font-size: 0.82em;
+    font-variant-numeric: tabular-nums;
+  }
+  [data-feed] .strip .seen {
+    border: 0;
+    background: var(--ink);
+    color: var(--void);
+    font-weight: 600;
+  }
+  [data-feed] .strip .missed {
+    border: 1.5px solid var(--accent);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  [data-feed] .strip .replayed {
+    border: 0;
+    background: var(--accent);
+    color: var(--void);
+    font-weight: 600;
+  }
+  [data-feed] .strip .skipped {
+    border: 1px solid var(--edge);
+    color: var(--muted);
+    text-decoration: line-through;
+  }
+  [data-feed] ul {
+    min-height: 11.6em;
+    margin-top: 0.3em;
+    list-style: none;
+  }
+  [data-feed] ul.offline {
+    opacity: 0.45;
+  }
+  [data-feed] li {
+    display: grid;
+    grid-template-columns: 5em 1fr auto;
+    gap: 0.8em;
+    align-items: baseline;
+    padding: 0.6em 0;
+    border-bottom: 1px solid var(--edge);
+  }
+  [data-feed] li b {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  [data-feed] li i {
+    font: 400 0.86em var(--font-mono);
+    color: var(--muted);
+  }
+  [data-feed] li.fresh i {
+    color: var(--accent);
+  }
+  @media (max-width: 560px) {
+    [data-feed] .strip {
+      grid-template-columns: repeat(6, 1fr);
+    }
+    [data-feed] li {
+      grid-template-columns: 4.3em 1fr auto;
+    }
+  }
+</style>
+<style>
+  .second {
+    margin-top: 1.4em;
+  }
+  .note {
+    margin-top: 1em;
+    min-height: 2.8em;
+    color: var(--ink);
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 1.3em;
+    margin-top: 0.6em;
+  }
+  .quiet:hover {
+    color: var(--accent);
+  }
+</style>
+
+<script>
+  type Update = [company: string, text: string | null];
+  // One loop of updates: some new, some corrections, some withdrawn (null).
+  const script: Update[] = [
+    ['Cedar', 'Board meets on Tuesday'],
+    ['Dahlia', null],
+    ['Birch', 'Won a new order'],
+    ['Acorn', 'Results out, profit up 12%'],
+    ['Birch', 'New order is worth twice as much'],
+    ['Cedar', null],
+    ['Dahlia', 'Names a new chief executive'],
+    ['Birch', null],
+    ['Acorn', 'Results due Thursday'],
+    ['Cedar', 'Board meets on Monday'],
+    ['Acorn', 'Results due Friday'],
+    ['Dahlia', 'Factory reopens in May'],
+  ];
+  const cells = 12;
+  const replayLimit = 6;
+
+  for (const root of document.querySelectorAll<HTMLElement>('[data-feed]')) {
+    const find = <T extends HTMLElement>(name: string) =>
+      root.querySelector<T>('[data-' + name + ']')!;
+    const strip = find('strip');
+    const list = find('list');
+    const note = find('note');
+    const main = find<HTMLButtonElement>('main');
+    const pause = find<HTMLButtonElement>('pause');
+    type Item = { text: string; at: number };
+    const feed = new Map<string, Item>([
+      ['Acorn', { text: 'Results due Friday', at: 103 }],
+      ['Cedar', { text: 'Board meets on Monday', at: 104 }],
+      ['Dahlia', { text: 'Factory reopens in May', at: 106 }],
+    ]);
+    let known = new Map(feed);
+    let latest = 106;
+    let seen = 106;
+    let from = 106;
+    let caughtUp: 'replayed' | 'skipped' | '' = '';
+    let online = true;
+    let timer = 0;
+
+    function draw(message: string) {
+      const first = Math.max(101, latest - cells + 1);
+      strip.replaceChildren(
+        ...Array.from({ length: cells }, (_, i) => {
+          const cell = document.createElement('span');
+          const n = first + i;
+          if (n > latest) return cell;
+          cell.textContent = String(n);
+          cell.className = n > seen ? 'missed' : caughtUp && n > from ? caughtUp : 'seen';
+          return cell;
+        }),
+      );
+      list.classList.toggle('offline', !online);
+      list.replaceChildren(
+        ...[...known].sort().map(([company, { text, at }]) => {
+          const row = document.createElement('li');
+          if (caughtUp && at > from) row.className = 'fresh';
+          for (const [tag, value] of [
+            ['b', company],
+            ['span', text],
+            ['i', String(at)],
+          ])
+            row.appendChild(document.createElement(tag)).textContent = value;
+          return row;
+        }),
+      );
+      if (note.textContent !== message) note.textContent = message;
+    }
+    function publish() {
+      const [company, text] = script[(latest - 106) % script.length];
+      latest++;
+      if (text) feed.set(company, { text, at: latest });
+      else feed.delete(company);
+      if (online) {
+        known = new Map(feed);
+        seen = from = latest;
+        caughtUp = '';
+      }
+      draw(
+        online
+          ? 'Up to date. ' + (text ? company + ' changed.' : company + '’s update was withdrawn.')
+          : 'Offline since ' + seen + '. The feed carries on without you.',
+      );
+    }
+    function play(on: boolean) {
+      clearInterval(timer);
+      timer = on ? window.setInterval(publish, 1700) : 0;
+      pause.textContent = on ? 'Pause' : 'Play';
+    }
+    main.onclick = () => {
+      if (pause.hidden) {
+        pause.hidden = false;
+        main.textContent = 'Disconnect';
+        publish();
+        play(true);
+        return;
+      }
+      online = !online;
+      main.textContent = online ? 'Disconnect' : 'Reconnect';
+      if (!online) {
+        caughtUp = '';
+        draw('Offline since ' + seen + '.');
+        return;
+      }
+      const missed = latest - seen;
+      from = seen;
+      seen = latest;
+      known = new Map(feed);
+      caughtUp = missed > replayLimit ? 'skipped' : 'replayed';
+      draw(
+        !missed
+          ? 'Back, and nothing happened in between.'
+          : missed > replayLimit
+            ? from + ' is too far back to replay, so the feed sent the current list.'
+            : 'Asked for everything after ' + from + ' and got ' + missed + (missed === 1 ? ' update.' : ' updates.'),
+      );
+      // Leave the replay on screen for a moment before live updates carry on.
+      if (timer) play(true);
+    };
+    pause.onclick = () => play(!timer);
+    find('controls').hidden = false;
+  }
+</script>

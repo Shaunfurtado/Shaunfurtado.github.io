@@ -1,0 +1,132 @@
+---
+// One small drawing per project, in the same language as the article figures:
+// neutrals plus the accent for the part that matters.
+interface Props {
+  slug: string;
+}
+const { slug } = Astro.props;
+const cells = Array.from({ length: 16 }, (_, i) => i);
+const lanes = [
+  { y: 56, dots: [46, 104, 168, 262, 316] },
+  { y: 100, dots: [74, 122, 190, 220, 290] },
+  { y: 144, dots: [40, 92, 160, 208, 276, 324] },
+];
+// One recording: a note, then a question.
+const bars = [
+  ...[8, 22, 36, 52, 40, 58, 44, 28, 42, 24, 10].map((h) => [h, 'ink'] as const),
+  ...[16, 34, 50, 38, 56, 30, 12].map((h) => [h, 'hot'] as const),
+];
+---
+
+<svg class="art" viewBox="0 0 360 200" aria-hidden="true">
+  {slug === 'ananta-market-stack' && (
+    <>
+      {[48, 100, 152].map((y) => (
+        <>
+          <line class="wire" x1="256" x2="308" y1={y} y2={y} />
+          <circle class="outside" cx="320" cy={y} r="11" />
+        </>
+      ))}
+      <rect class="frame" x="28" y="22" width="228" height="156" rx="14" />
+      {[0, 1, 2, 3, 4, 5].map((i) => (
+        <rect
+          class={i === 4 ? 'hot' : 'room'}
+          x={44 + (i % 3) * 68}
+          y={40 + Math.floor(i / 3) * 64}
+          width="60"
+          height="56"
+          rx="8"
+        />
+      ))}
+    </>
+  )}
+  {slug === 'research-chat' && (
+    <>
+      {cells.map((i) => (
+        <rect class="soft" x={28 + i * 19.2} y="52" width="15" height="34" rx="4" />
+      ))}
+      {cells.map((i) => (
+        <rect
+          class={i > 5 && i < 11 ? 'hot late' : 'ink'}
+          x={28 + i * 19.2}
+          y="114"
+          width="15"
+          height="34"
+          rx="4"
+        />
+      ))}
+    </>
+  )}
+  {slug === 'real-time-market-feeds' && (
+    <>
+      <rect class="gap" x="142" y="26" width="96" height="148" rx="10" />
+      {lanes.map(({ y, dots }) => (
+        <>
+          <line class="lane" x1="28" x2="332" y1={y} y2={y} />
+          {dots.map((x) => (
+            <circle class={x > 142 && x < 238 ? 'hot' : 'ink'} cx={x} cy={y} r="7.5" />
+          ))}
+        </>
+      ))}
+    </>
+  )}
+  {slug === 'voice-agent' && (
+    <>
+      <path class="wire solid" d="M206 100 C 238 100 226 58 258 58" fill="none" />
+      <path class="wire solid" d="M206 100 C 238 100 226 142 258 142" fill="none" />
+      {bars.map(([h, tone], i) => (
+        <rect class={tone} x={28 + i * 9.8} y={100 - h} width="5.6" height={h * 2} rx="2.8" />
+      ))}
+      <rect class="ink" x="258" y="34" width="74" height="48" rx="8" />
+      <rect class="hot" x="258" y="118" width="74" height="48" rx="8" />
+    </>
+  )}
+</svg>
+
+<style>
+  .art {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .frame {
+    fill: var(--void);
+    stroke: var(--edge);
+    stroke-width: 1.5;
+  }
+  .room {
+    fill: color-mix(in srgb, var(--muted) 24%, transparent);
+  }
+  .soft {
+    fill: color-mix(in srgb, var(--muted) 38%, transparent);
+  }
+  .ink {
+    fill: var(--ink);
+  }
+  .hot {
+    fill: var(--accent);
+  }
+  .gap {
+    fill: color-mix(in srgb, var(--accent) 10%, transparent);
+    stroke: var(--accent);
+    stroke-width: 1.5;
+    stroke-dasharray: 3 4;
+  }
+  .lane {
+    stroke: color-mix(in srgb, var(--muted) 45%, transparent);
+    stroke-width: 1.5;
+  }
+  .outside {
+    fill: none;
+    stroke: var(--muted);
+    stroke-width: 1.5;
+  }
+  .wire {
+    stroke: var(--muted);
+    stroke-width: 1.5;
+    stroke-dasharray: 3 4;
+  }
+  .solid {
+    stroke-dasharray: none;
+  }
+</style>

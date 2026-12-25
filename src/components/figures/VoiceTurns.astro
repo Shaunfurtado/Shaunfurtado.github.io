@@ -1,0 +1,180 @@
+---
+import Figure from '../Figure.astro';
+type Part = [kind: 'note' | 'ask', text: string];
+const turns: {
+  said: Part[];
+  journal: string;
+  trade: string[];
+  research: string;
+}[] = [
+  {
+    said: [['note', 'Bought fifty Acorn at 210. Felt a bit rushed.']],
+    journal: 'A new entry.',
+    trade: ['Bought 50 at 210'],
+    research: 'Nothing to look up.',
+  },
+  {
+    said: [['note', 'Actually, make that forty.']],
+    journal: '“That” is the entry from a moment ago, so it changes in place.',
+    trade: ['Bought 40 at 210'],
+    research: 'Nothing to look up.',
+  },
+  {
+    said: [
+      ['note', 'I’ve sold half of it at 230,'],
+      ['ask', ' and is there any news on them?'],
+    ],
+    journal: 'Saved first.',
+    trade: ['Bought 40 at 210', 'Sold 20 at 230'],
+    research: 'Then it looks for news. The note says who “them” is: Acorn.',
+  },
+  {
+    said: [['ask', 'How did the market do today?']],
+    journal: 'Nothing to write down.',
+    trade: ['Bought 40 at 210', 'Sold 20 at 230'],
+    research: 'Goes straight to research, even in the middle of journaling.',
+  },
+];
+const start = 2;
+const has = (turn: number, kind: Part[0]) => turns[turn].said.some(([k]) => k === kind);
+---
+
+<Figure
+  caption="One person, four recordings. Pick any of them to see where it goes. The company and the trades are made up."
+>
+  <div data-voice>
+    <ol>
+      {turns.map(({ said }, i) => (
+        <li>
+          <button type="button" aria-pressed={i === start ? 'true' : 'false'}>
+            {said.map(([kind, text]) => (
+              <span class={kind}>{text}</span>
+            ))}
+          </button>
+        </li>
+      ))}
+    </ol>
+    <div aria-live="polite">
+      {turns.map(({ journal, trade, research }, i) => (
+        <div class="lanes" hidden={i !== start} data-turn>
+          <div class:list={['side', 'journal', { on: has(i, 'note') }]}>
+            <p class="mono">Journal</p>
+            <p>{journal}</p>
+            <dl>
+              <dt>Company</dt>
+              <dd>Acorn</dd>
+              <dt>Trade</dt>
+              <dd>
+                {trade.map((line) => (
+                  <span>{line}</span>
+                ))}
+              </dd>
+              <dt>Mood</dt>
+              <dd>Rushed</dd>
+            </dl>
+          </div>
+          <div class:list={['side', 'research', { on: has(i, 'ask') }]}>
+            <p class="mono">Research</p>
+            <p>{research}</p>
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+</Figure>
+
+<style>
+  ol {
+    display: grid;
+    gap: 0.5em;
+    justify-items: start;
+    list-style: none;
+  }
+  button {
+    padding: 0.6em 1em;
+    border: 1px solid var(--edge);
+    border-radius: 1.1em 1.1em 1.1em 0.3em;
+    text-align: left;
+    color: var(--muted);
+  }
+  button[aria-pressed='true'] {
+    border-color: var(--ink);
+    background: var(--void);
+  }
+  button:hover,
+  button[aria-pressed='true'] .note {
+    color: var(--ink);
+  }
+  button[aria-pressed='true'] .ask {
+    color: var(--accent);
+  }
+  .lanes {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.9em;
+    margin-top: 1.4em;
+  }
+  .lanes[hidden] {
+    display: none;
+  }
+  .side {
+    min-height: 13em;
+    padding: 0.95em 1.05em 1.05em;
+    border: 1px solid var(--edge);
+    border-radius: 0.6em;
+    color: var(--muted);
+  }
+  .side p + p {
+    margin-top: 0.4em;
+  }
+  .side.on {
+    color: var(--copy);
+    border-color: var(--ink);
+    background: var(--void);
+  }
+  .research.on {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+  }
+  dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0.35em 1.1em;
+    margin-top: 1em;
+    padding-top: 0.9em;
+    border-top: 1px solid var(--edge);
+  }
+  dt {
+    color: var(--muted);
+  }
+  dd span {
+    display: block;
+  }
+  .journal.on dd {
+    color: var(--ink);
+  }
+  @media (max-width: 560px) {
+    .lanes {
+      grid-template-columns: 1fr;
+    }
+    .side {
+      min-height: 0;
+    }
+    .research {
+      min-height: 6em;
+    }
+  }
+</style>
+
+<script>
+  for (const root of document.querySelectorAll<HTMLElement>('[data-voice]')) {
+    const buttons = [...root.querySelectorAll('button')];
+    const views = [...root.querySelectorAll<HTMLElement>('[data-turn]')];
+    buttons.forEach((button, chosen) => {
+      button.onclick = () => {
+        buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(i === chosen)));
+        views.forEach((view, i) => (view.hidden = i !== chosen));
+      };
+    });
+  }
+</script>
